@@ -1,0 +1,14 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sarflood"
+version = "0.1.0"
+description = "SAR flood segmentation MLOps pipeline (Sentinel-1, Databricks)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sarflood"]

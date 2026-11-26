@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# Data / artefacts (never commit rasters or models)
+data/
+*.tif
+*.tiff
+*.npy
+*.npz
+*.pt
+*.pth
+mlruns/
+checkpoints/
+
+# Databricks
+.databricks/
+.databrickscfg
+
+# Secrets / env
+.env
+*.token
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
