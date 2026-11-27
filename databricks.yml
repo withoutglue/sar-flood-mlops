@@ -21,7 +21,17 @@ resources:
         - environment_key: default
           spec:
             environment_version: "4"
-
+    net_check:
+      name: sarflood-net-check
+      tasks:
+        - task_key: net_check
+          spark_python_task:
+            python_file: ./jobs/net_check.py
+          environment_key: default
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
 targets:
   dev:
     mode: development
