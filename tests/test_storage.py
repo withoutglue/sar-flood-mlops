@@ -17,6 +17,14 @@ class TestUcSchema:
         schema = UcSchema("workspace", "sarflood_dev")
         assert schema.volume_path(Volume.LANDING) == Path("/Volumes/workspace/sarflood_dev/landing")
 
+    def test_table_full_name_is_three_level(self):
+        schema = UcSchema("workspace", "sarflood_dev")
+        assert schema.table_full_name("chips") == "workspace.sarflood_dev.chips"
+
+    def test_table_full_name_rejects_unsafe_table(self):
+        with pytest.raises(InvalidIdentifierError):
+            UcSchema("workspace", "sarflood_dev").table_full_name("chips; DROP")
+
     @pytest.mark.parametrize(
         "catalog, schema", [("work space", "s"), ("w", "s; DROP TABLE x"), ("", "s")]
     )

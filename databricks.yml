@@ -67,6 +67,20 @@ resources:
             environment_version: "4"
             dependencies:
               - ./dist/*.whl
+    build_chips_table:
+      name: sarflood-build-chips-table
+      tasks:
+        - task_key: build_chips_table
+          spark_python_task:
+            python_file: ./jobs/build_chips_table.py
+            parameters: ["${var.catalog}", "${var.schema}"]
+          environment_key: sarflood
+      environments:
+        - environment_key: sarflood
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
 
 targets:
   dev:

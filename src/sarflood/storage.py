@@ -10,7 +10,7 @@ SAFE_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class InvalidIdentifierError(ValueError):
-    """A catalog or schema name is not a plain identifier, so it is unsafe to put in SQL."""
+    """A catalog, schema or table name is not a plain identifier, so it is unsafe to put in SQL."""
 
 
 class Volume(StrEnum):
@@ -35,6 +35,10 @@ class UcSchema:
     @property
     def full_name(self) -> str:
         return f"{self.catalog}.{self.name}"
+
+    def table_full_name(self, table: str) -> str:
+        _require_safe_identifier(table)
+        return f"{self.full_name}.{table}"
 
     def volume_full_name(self, volume: Volume) -> str:
         return f"{self.full_name}.{volume}"

@@ -9,7 +9,7 @@ build/
 .ruff_cache/
 
 # Data / artefacts (never commit rasters or models)
-data/
+/data/
 *.tif
 *.tiff
 *.npy
