@@ -81,6 +81,24 @@ resources:
             environment_version: "4"
             dependencies:
               - ./dist/*.whl
+    check_chips:
+      name: sarflood-check-chips
+      tasks:
+        - task_key: check_chips
+          spark_python_task:
+            python_file: ./jobs/check_chips.py
+            parameters: ["${var.catalog}", "${var.schema}"]
+          environment_key: sarflood_raster
+          timeout_seconds: 1800
+      environments:
+        - environment_key: sarflood_raster
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+              # Keep in step with the `ml` group in pyproject.toml. 1.5 requires numpy>=2,
+              # which could replace the numpy that serverless preinstalls.
+              - rasterio==1.4.4
 
 targets:
   dev:

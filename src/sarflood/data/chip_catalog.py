@@ -117,7 +117,8 @@ def read_stac_chip(root: Path, chip_id: str) -> StacChip:
 def combine(entry: SplitEntry, stac: StacChip, event: FloodEvent) -> ChipRecord:
     if stac.acquired != event.s1_date:
         raise ChipCatalogError(
-            f"{entry.chip_id}: acquired {stac.acquired}, but event {event.event_id} is {event.s1_date}"
+            f"{entry.chip_id}: acquired {stac.acquired}, "
+            f"but event {event.event_id} is {event.s1_date}"
         )
     return ChipRecord(
         chip_id=entry.chip_id,

@@ -25,6 +25,7 @@ ml = [
     "databricks-sdk>=0.171.0",
     "mlflow>=3.18.0",
     "numpy>=2.4.6",
+    "rasterio==1.4.4",
 ]
 
 [tool.uv]
