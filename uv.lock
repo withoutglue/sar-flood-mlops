@@ -2815,30 +2815,30 @@ wheels = [
 name = "sarflood"
 version = "0.1.0"
 source = { editable = "." }
-dependencies = [
-    { name = "databricks-sdk" },
-    { name = "mlflow" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-]
 
 [package.dev-dependencies]
 dev = [
     { name = "pytest" },
     { name = "ruff" },
 ]
+ml = [
+    { name = "databricks-sdk" },
+    { name = "mlflow" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
 
 [package.metadata]
-requires-dist = [
-    { name = "databricks-sdk", specifier = ">=0.171.0" },
-    { name = "mlflow", specifier = ">=3.18.0" },
-    { name = "numpy", specifier = ">=2.4.6" },
-]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "ruff", specifier = ">=0.17.6" },
+]
+ml = [
+    { name = "databricks-sdk", specifier = ">=0.171.0" },
+    { name = "mlflow", specifier = ">=3.18.0" },
+    { name = "numpy", specifier = ">=2.4.6" },
 ]
 
 [[package]]

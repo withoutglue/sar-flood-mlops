@@ -8,11 +8,10 @@ version = "0.1.0"
 description = "SAR flood segmentation MLOps pipeline (Sentinel-1, Databricks)"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = [
-    "databricks-sdk>=0.171.0",
-    "mlflow>=3.18.0",
-    "numpy>=2.4.6",
-]
+# Runtime deps the wheel forces onto every Databricks job. Keep empty unless a dependency is
+# needed by all jobs: serverless environments preinstall numpy/pandas/pyarrow and must not be
+# upgraded. Per-job extras are declared in each job's environment in databricks.yml.
+dependencies = []
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/sarflood"]
@@ -22,6 +21,14 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]
+ml = [
+    "databricks-sdk>=0.171.0",
+    "mlflow>=3.18.0",
+    "numpy>=2.4.6",
+]
+
+[tool.uv]
+default-groups = ["dev", "ml"]
 
 [tool.ruff]
 line-length = 100

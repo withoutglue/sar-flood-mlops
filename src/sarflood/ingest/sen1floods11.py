@@ -18,6 +18,7 @@ from pathlib import Path
 
 BUCKET = "sen1floods11"
 VERSION_PREFIX = "v1.1/"
+VOLUME_SUBDIR = "sen1floods11"
 LIST_API = f"https://storage.googleapis.com/storage/v1/b/{BUCKET}/o"
 PUBLIC_BASE = f"https://storage.googleapis.com/{BUCKET}/"
 

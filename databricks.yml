@@ -1,6 +1,12 @@
 bundle:
   name: sarflood
 
+artifacts:
+  sarflood_wheel:
+    type: whl
+    build: uv build --wheel
+    path: .
+
 variables:
   catalog:
     default: workspace
@@ -39,11 +45,29 @@ resources:
           spark_python_task:
             python_file: ./jobs/setup_storage.py
             parameters: ["${var.catalog}", "${var.schema}"]
-          environment_key: default
+          environment_key: sarflood
       environments:
-        - environment_key: default
+        - environment_key: sarflood
           spec:
             environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+    ingest_sen1floods11:
+      name: sarflood-ingest-sen1floods11
+      tasks:
+        - task_key: ingest
+          spark_python_task:
+            python_file: ./jobs/ingest_sen1floods11.py
+            parameters: ["${var.catalog}", "${var.schema}"]
+          environment_key: sarflood
+          timeout_seconds: 3600
+      environments:
+        - environment_key: sarflood
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+
 targets:
   dev:
     mode: development
