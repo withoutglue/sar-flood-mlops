@@ -1,9 +1,9 @@
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
-from sarflood.spark_schema import UnsupportedFieldTypeError, ddl_for
+from sarflood.spark_schema import UnsupportedFieldTypeError, column_definitions, ddl_for
 
 
 @dataclass
@@ -15,13 +15,27 @@ class Row:
     score: float
     maybe: float | None
     tags: list[str]
+    at: datetime
 
 
 def test_maps_every_field_in_declaration_order():
     assert ddl_for(Row) == (
         "name STRING, count INT, ok BOOLEAN, day DATE, score DOUBLE, maybe DOUBLE, "
-        "tags ARRAY<STRING>"
+        "tags ARRAY<STRING>, at TIMESTAMP"
     )
+
+
+def test_column_definitions_make_non_optional_fields_not_null():
+    assert column_definitions(Row) == [
+        "name STRING NOT NULL",
+        "count INT NOT NULL",
+        "ok BOOLEAN NOT NULL",
+        "day DATE NOT NULL",
+        "score DOUBLE NOT NULL",
+        "maybe DOUBLE",
+        "tags ARRAY<STRING> NOT NULL",
+        "at TIMESTAMP NOT NULL",
+    ]
 
 
 def test_unsupported_type_names_the_field():

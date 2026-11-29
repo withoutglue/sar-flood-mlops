@@ -81,6 +81,20 @@ resources:
             environment_version: "4"
             dependencies:
               - ./dist/*.whl
+    create_patch_tables:
+      name: sarflood-create-patch-tables
+      tasks:
+        - task_key: create_patch_tables
+          spark_python_task:
+            python_file: ./jobs/create_patch_tables.py
+            parameters: ["${var.catalog}", "${var.schema}"]
+          environment_key: sarflood
+      environments:
+        - environment_key: sarflood
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
     check_chips:
       name: sarflood-check-chips
       tasks:
