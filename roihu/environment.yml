@@ -1,0 +1,21 @@
+# Roihu (CPU) Tykky container: raw-GRD processing and scene downloads.
+# Build and usage: roihu/README.md. PyTorch is added on Day 5, pinned to the Databricks
+# training/inference versions, so a challenger logged from Roihu loads on Databricks.
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - numpy>=2
+  - gdal>=3.10
+  - rasterio>=1.4
+  - xarray
+  - rioxarray
+  - dask
+  - sarsen>=0.9
+  - xarray-sentinel>=0.9
+  - pystac-client
+  - planetary-computer
+  - pip
+  - pip:
+      - mlflow>=3.18.0
+      - databricks-sdk>=0.171.0
