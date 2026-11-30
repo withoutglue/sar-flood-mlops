@@ -6,15 +6,14 @@ checksum-verified against the bucket's MD5 before it replaces the destination fi
 
 import base64
 import hashlib
-import json
 import os
 import urllib.parse
-import urllib.request
 from collections import Counter
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+
+from sarflood.ingest.http import HTTP, Transport
 
 BUCKET = "sen1floods11"
 VERSION_PREFIX = "v1.1/"
@@ -35,28 +34,7 @@ SUBSET_PREFIXES = (
 )
 
 DOWNLOAD_WORKERS = 8
-HTTP_TIMEOUT_S = 60
 MD5_READ_CHUNK = 1 << 20
-
-
-def _http_get_bytes(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=HTTP_TIMEOUT_S) as response:
-        return response.read()
-
-
-def _http_get_json(url: str) -> dict:
-    return json.loads(_http_get_bytes(url))
-
-
-@dataclass(frozen=True)
-class Transport:
-    """How bytes and JSON are fetched; tests swap in fakes."""
-
-    fetch_json: Callable[[str], dict] = _http_get_json
-    fetch_bytes: Callable[[str], bytes] = _http_get_bytes
-
-
-HTTP = Transport()
 
 
 class ChecksumMismatchError(RuntimeError):

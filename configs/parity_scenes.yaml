@@ -16,7 +16,7 @@ chips:
     platform: SENTINEL-1B
     start_datetime: '2018-09-18T18:18:33.077717Z'
     timeliness: Fast-24h
-    contains_chip: true
+    contains_target: true
 - chip_id: USA_86502
   event_id: 11
   s1_date: '2019-05-22'
@@ -30,7 +30,7 @@ chips:
     platform: SENTINEL-1A
     start_datetime: '2019-05-22T00:21:01.403936Z'
     timeliness: Fast-24h
-    contains_chip: true
+    contains_target: true
 - chip_id: Spain_3285448
   event_id: 9
   s1_date: '2019-09-17'
@@ -44,7 +44,7 @@ chips:
     platform: SENTINEL-1A
     start_datetime: '2019-09-17T06:02:12.031944Z'
     timeliness: Fast-24h
-    contains_chip: true
+    contains_target: true
 - chip_id: Sri-Lanka_713926
   event_id: 10
   s1_date: '2017-05-30'
@@ -58,4 +58,4 @@ chips:
     platform: SENTINEL-1B
     start_datetime: '2017-05-30T00:24:05.574742Z'
     timeliness: Fast-24h
-    contains_chip: true
+    contains_target: true
