@@ -25,6 +25,8 @@ ml = [
     "databricks-sdk>=0.171.0",
     "mlflow>=3.18.0",
     "numpy>=2.4.6",
+    "pystac-client>=0.9.1",
+    "pyyaml>=6.0.4",
     "rasterio==1.4.4",
 ]
 

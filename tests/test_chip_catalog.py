@@ -132,6 +132,10 @@ class TestParseStacItem:
         chip = parse_stac_item(stac_item("Ghana_1", "2018-09-18"))
         assert (chip.acquired, chip.footprint_wkt) == (date(2018, 9, 18), SQUARE_WKT)
 
+    def test_keeps_geojson_footprint_for_spatial_search(self):
+        chip = parse_stac_item(stac_item("Ghana_1", "2018-09-18"))
+        assert chip.footprint == {"type": "Polygon", "coordinates": SQUARE}
+
     @pytest.mark.parametrize(
         "geometry_type, coordinates",
         [("Polygon", SQUARE + SQUARE), ("MultiPolygon", [SQUARE])],

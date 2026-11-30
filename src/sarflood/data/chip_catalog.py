@@ -64,6 +64,7 @@ class StacChip:
     chip_id: str
     acquired: date
     footprint_wkt: str
+    footprint: dict  # GeoJSON Polygon, for STAC spatial search
 
 
 @dataclass(frozen=True)
@@ -150,6 +151,7 @@ def parse_stac_item(item: dict) -> StacChip:
         chip_id=item["id"],
         acquired=date.fromisoformat(item["properties"]["datetime"][:10]),
         footprint_wkt=_simple_polygon_wkt(item["id"], item["geometry"]),
+        footprint=item["geometry"],
     )
 
 
