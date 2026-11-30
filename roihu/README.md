@@ -29,6 +29,11 @@ sbatch --account=<project> --partition=<partition> slurm/env_check.sh
 
 The job writes `roihu/environment.lock.txt` (exact resolved versions). Commit it.
 
+## Rebuild after changing `environment.yml`
+
+Same as the build, but remove the old installation first (`rm -rf /projappl/<project>/sarflood-env`),
+so the yml stays the single source of truth. Then rerun the check job.
+
 ## Update (e.g. PyTorch on Day 5)
 
 ```bash

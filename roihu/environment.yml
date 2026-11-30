@@ -11,11 +11,22 @@ dependencies:
   - xarray
   - rioxarray
   - dask
-  - sarsen>=0.9
-  - xarray-sentinel>=0.9
   - pystac-client
   - planetary-computer
+  # Dependencies of sarsen / xarray-sentinel, from conda so pip only adds pure-Python packages.
+  - scipy
+  - pandas
+  - flox
+  - typer
+  - fsspec
+  - xmlschema
+  - zarr
+  - numcodecs
   - pip
   - pip:
+      # From PyPI: conda-forge's xarray-sentinel 0.9.5 imports pkg_resources, which recent
+      # setuptools removed; 0.9.7 does not. Move back to conda once conda-forge catches up.
+      - xarray-sentinel>=0.9.7
+      - sarsen>=0.9.6
       - mlflow>=3.18.0
       - databricks-sdk>=0.171.0
