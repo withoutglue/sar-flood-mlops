@@ -11,15 +11,15 @@ HTTP_TIMEOUT_S = 60
 RETRY_ATTEMPTS = 4
 FIRST_BACKOFF_S = 1.0
 
-Fetch = Callable[[str], bytes]
 
-
-def retrying(
-    fetch: Fetch, attempts: int = RETRY_ATTEMPTS, sleep: Callable[[float], None] = time.sleep
-) -> Fetch:
+def retrying[T](
+    fetch: Callable[[str], T],
+    attempts: int = RETRY_ATTEMPTS,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Callable[[str], T]:
     """Wrap `fetch` so 5xx responses are retried with exponential backoff (1 s, 2 s, 4 s...)."""
 
-    def fetch_with_retries(url: str) -> bytes:
+    def fetch_with_retries(url: str) -> T:
         for attempt in range(attempts):
             try:
                 return fetch(url)

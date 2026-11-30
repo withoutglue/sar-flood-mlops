@@ -29,6 +29,18 @@ sbatch --account=<project> --partition=<partition> slurm/env_check.sh
 
 The job writes `roihu/environment.lock.txt` (exact resolved versions). Commit it.
 
+## Download GRD products (parity + inference scenes)
+
+Add `export SARFLOOD_GRD_DIR=/scratch/<project>/sarflood/grd` to `~/.sarflood.env`, then:
+
+```bash
+source ~/.sarflood.env
+sbatch --account=<project> --partition=<partition> slurm/download_grd.sh
+```
+
+About 33 GB for the 18 products in `configs/`. Scratch is cleaned after 90–180 days, so
+the SAFE folders are a cache that the job can always recreate.
+
 ## Rebuild after changing `environment.yml`
 
 Same as the build, but remove the old installation first (`rm -rf /projappl/<project>/sarflood-env`),
