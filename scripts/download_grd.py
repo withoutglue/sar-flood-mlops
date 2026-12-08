@@ -44,7 +44,10 @@ def main() -> int:
         for group, product_ids in groups.items()
         for report in download_all(archive, product_ids, args.dest / group)
     ]
-    return 0 if all(opens_with_xarray_sentinel(report) for report in reports) else 1
+    checks = [
+        opens_with_xarray_sentinel(report) for report in reports
+    ]  # every product, no short-circuit
+    return 0 if all(checks) else 1
 
 
 def parse_args() -> argparse.Namespace:

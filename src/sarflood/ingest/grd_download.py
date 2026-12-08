@@ -1,9 +1,11 @@
 """Download Sentinel-1 GRD products from Planetary Computer as SAFE folders.
 
-Planetary Computer stores each product's files under short names (`measurement/iw-vh.tiff`),
-but `manifest.safe`, which xarray-sentinel and sarsen read, lists the original ESA names
-(`measurement/s1b-iw-grd-vh-...-002.tiff`). Files are therefore saved under their manifest
-names, so the result is a SAFE folder the ESA tools open unchanged.
+`manifest.safe` is the list of files. The STAC asset list is not: for newer products it
+omits the product annotation that xarray-sentinel and sarsen need. Planetary Computer stores
+each file under a short name (`annotation/iw-vv.xml`), and the manifest lists the ESA name
+(`annotation/s1c-iw-grd-vv-...-001.xml`). Each file is fetched by its short name and saved
+under its ESA name, so the result is a SAFE folder the ESA tools open unchanged. Only
+`measurement/` and `annotation/` are fetched; `preview/` and `support/` are not read by them.
 
 Idempotent: a file whose size equals the remote size is skipped. Blobs carry no MD5, so every
 download is checked against `Content-Length` before it replaces the destination.
@@ -12,8 +14,10 @@ download is checked against `Content-Length` before it replaces the destination.
 import os
 import re
 import shutil
+import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -23,22 +27,18 @@ from sarflood.ingest.scene_search import GRD_COLLECTION, PC_STAC_URL
 
 MANIFEST = "manifest.safe"
 SAFE_SUFFIX = ".SAFE"
+NEEDED_DIRS = ("measurement/", "annotation/")
 COPY_CHUNK = 8 << 20
 MANIFEST_HREF = re.compile(r'href="\./(?P<path>[^"]+)"')
-# measurement/iw-vh.tiff, annotation/calibration/noise-iw-vv.xml, ...
-PC_SHORT_NAME = re.compile(
-    r"^(?P<dir>(?:.*/)?)(?P<kind>calibration-|noise-)?(?P<mode>[a-z]{2})-(?P<pol>[a-z]{2})"
-    r"\.(?P<ext>tiff|xml)$"
-)
-# measurement/s1b-iw-grd-vh-20180918t181833-...-002.tiff, ...
+# annotation/rfi/rfi-s1c-iw-grd-vv-20260111t031731-...-001.xml -> annotation/rfi/rfi-iw-vv.xml
 ESA_NAME = re.compile(
-    r"^(?P<dir>(?:.*/)?)(?P<kind>calibration-|noise-)?s1[a-z]-(?P<mode>[a-z]{2})-grd-"
+    r"^(?P<dir>(?:.*/)?)(?P<kind>calibration-|noise-|rfi-)?s1[a-z]-(?P<mode>[a-z]{2})-grd-"
     r"(?P<pol>[a-z]{2})-.*\.(?P<ext>tiff|xml)$"
 )
 
 
-class UnmappedFileError(LookupError):
-    """A renamed Planetary Computer file has no counterpart in manifest.safe."""
+class BlobNotFoundError(FileNotFoundError):
+    """A file listed in manifest.safe is not in Planetary Computer's storage."""
 
 
 class IncompleteDownloadError(RuntimeError):
@@ -60,24 +60,20 @@ class ProductReport:
 
 @dataclass(frozen=True)
 class GrdArchive:
-    """Planetary Computer's GRD archive: STAC items for metadata, blobs for the files."""
+    """Planetary Computer's GRD archive: STAC items locate a product, blobs hold its files."""
 
     store: BlobStore
     fetch_item: Callable[[str], dict]
 
     def download(self, product_id: str, dest_root: Path) -> ProductReport:
-        folder, files = product_files(self.fetch_item(product_id))
-        safe_dir = dest_root / f"{folder}{SAFE_SUFFIX}"
-        manifest_url = next(url for url, path in files if path == MANIFEST)
-        manifest_was_fetched = self._fetch_if_changed(manifest_url, safe_dir / MANIFEST)
-        listed = manifest_paths((safe_dir / MANIFEST).read_text())
-        fetched = [
-            self._fetch_if_changed(url, safe_dir / original_path(path, listed))
-            for url, path in files
-            if path != MANIFEST
-        ]
-        downloaded = sum(fetched) + manifest_was_fetched
-        return ProductReport(safe_dir, downloaded=downloaded, skipped=len(files) - downloaded)
+        folder_url = product_folder_url(self.fetch_item(product_id))
+        safe_dir = dest_root / f"{folder_url.rsplit('/', 1)[1]}{SAFE_SUFFIX}"
+        fetched = [self._fetch_if_changed(f"{folder_url}/{MANIFEST}", safe_dir / MANIFEST)]
+        for esa_path in safe_files(manifest_paths((safe_dir / MANIFEST).read_text())):
+            url = f"{folder_url}/{blob_path(esa_path)}"
+            fetched.append(self._fetch_if_changed(url, safe_dir / esa_path))
+        downloaded = sum(fetched)
+        return ProductReport(safe_dir, downloaded=downloaded, skipped=len(fetched) - downloaded)
 
     def _fetch_if_changed(self, url: str, destination: Path) -> bool:
         if destination.is_file() and destination.stat().st_size == self.store.size(url):
@@ -86,30 +82,25 @@ class GrdArchive:
         return True
 
 
-def product_files(item: dict) -> tuple[str, list[tuple[str, str]]]:
-    """The product's folder name and its (URL, path inside the folder) pairs."""
-    folder = _product_folder(item)
-    files = [
-        (asset["href"].split("?")[0], _path_inside(asset["href"], folder))
-        for asset in item["assets"].values()
-        if f"/{folder}/" in asset["href"]
-    ]
-    return folder, files
+def product_folder_url(item: dict) -> str:
+    """Unsigned URL of the product's folder in blob storage, taken from the manifest asset."""
+    manifest_href = item["assets"]["safe-manifest"]["href"].split("?")[0]
+    return manifest_href.removesuffix(f"/{MANIFEST}")
 
 
 def manifest_paths(manifest_xml: str) -> list[str]:
     return [match["path"] for match in MANIFEST_HREF.finditer(manifest_xml)]
 
 
-def original_path(pc_path: str, listed_paths: list[str]) -> str:
-    short = PC_SHORT_NAME.match(pc_path)
-    if pc_path in listed_paths or not short:
-        return pc_path
-    for listed in listed_paths:
-        esa = ESA_NAME.match(listed)
-        if esa and _same_file_kind(short, esa):
-            return listed
-    raise UnmappedFileError(f"{pc_path}: no matching file in {MANIFEST}")
+def safe_files(listed_paths: list[str]) -> list[str]:
+    return [path for path in listed_paths if path.startswith(NEEDED_DIRS)]
+
+
+def blob_path(esa_path: str) -> str:
+    esa = ESA_NAME.match(esa_path)
+    if not esa:
+        return esa_path
+    return f"{esa['dir']}{esa['kind'] or ''}{esa['mode']}-{esa['pol']}.{esa['ext']}"
 
 
 def parity_product_ids(config: dict) -> list[str]:
@@ -132,10 +123,12 @@ class SignedBlobStore:
         self._head = retrying(self._head_once)
 
     def size(self, url: str) -> int:
-        return self._head(url)
+        with _not_found_as(url):
+            return self._head(url)
 
     def download(self, url: str, destination: Path) -> None:
-        retrying(lambda signed_url: self._download_once(signed_url, destination))(url)
+        with _not_found_as(url):
+            retrying(lambda signed_url: self._download_once(signed_url, destination))(url)
 
     def _head_once(self, url: str) -> int:
         request = urllib.request.Request(self._sign(url), method="HEAD")
@@ -154,22 +147,17 @@ class SignedBlobStore:
         os.replace(partial, destination)
 
 
+@contextmanager
+def _not_found_as(url: str) -> Iterator[None]:
+    try:
+        yield
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            raise BlobNotFoundError(url) from error
+        raise
+
+
 def _planetary_computer_sign(url: str) -> str:
     import planetary_computer  # local import: only the Roihu container has it
 
     return planetary_computer.sign_url(url)
-
-
-def _product_folder(item: dict) -> str:
-    manifest_href = next(
-        asset["href"] for asset in item["assets"].values() if f"/{MANIFEST}" in asset["href"]
-    )
-    return manifest_href.split("?")[0].split("/")[-2]
-
-
-def _path_inside(href: str, folder: str) -> str:
-    return href.split("?")[0].split(f"/{folder}/", 1)[1]
-
-
-def _same_file_kind(short: re.Match, esa: re.Match) -> bool:
-    return all(short[group] == esa[group] for group in ("dir", "kind", "mode", "pol", "ext"))
