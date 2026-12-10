@@ -1,0 +1,23 @@
+# Dataset version config: the Chip path settings and split choices behind the Patches.
+# Every value here is part of the Dataset version ID: change one and the next run writes a
+# new Dataset version. Event names are the `location` values of the `chips` table.
+
+chip_path:
+  # Per-channel clip range in sigma0 dB, then scaled to [0, 1]. Chips are already in dB.
+  vv_clip_db: [-25.0, 0.0]
+  vh_clip_db: [-30.0, -5.0]
+
+patch_size: 256
+
+# Chosen from the measured Patch valid-fraction distribution (`--measure` run). Applies to
+# train, val and label_stream; the Test split and Bolivia set keep every Patch.
+min_valid_fraction: null
+
+splits:
+  # Official train/valid Chips of these Events go to val; the rest go to train.
+  val_events: [Spain, Sri-Lanka]
+  # Held out of train/val, released later in Label batches. Two climates: tropical delta
+  # (Mekong = Cambodia) and arid (Somalia).
+  label_stream_events: [Mekong, Somalia]
+  # All NaN (Day 2 chip_checks).
+  excluded_chips: [Paraguay_34417]

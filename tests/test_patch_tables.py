@@ -2,13 +2,13 @@ from dataclasses import fields
 
 import pytest
 
-from sarflood.data.chip_catalog import Split
 from sarflood.data.patch_tables import (
     APPEND_ONLY_TABLES,
     DATASET_VERSIONS,
     PATCHES,
     PatchRecord,
 )
+from sarflood.data.splits import PatchSplit
 
 PATCHES_TABLE = "workspace.sarflood_dev.patches"
 
@@ -22,7 +22,7 @@ class TestCreateSql:
     def test_declares_columns_from_the_record_with_not_null(self):
         sql = PATCHES.create_sql(PATCHES_TABLE)
         assert "patch_id STRING NOT NULL" in sql
-        assert "dataset_version INT NOT NULL" in sql
+        assert "dataset_version STRING NOT NULL" in sql
 
     @pytest.mark.parametrize("spec", APPEND_ONLY_TABLES, ids=lambda spec: spec.name)
     def test_is_append_only(self, spec):
@@ -45,8 +45,8 @@ class TestConstraintStatements:
         for column in fraction_columns:
             assert f"{column} BETWEEN 0 AND 1" in expressions
 
-    def test_split_is_limited_to_official_splits(self):
-        allowed = ", ".join(f"'{split}'" for split in Split)
+    def test_split_is_limited_to_patch_splits(self):
+        allowed = ", ".join(f"'{split}'" for split in PatchSplit)
         assert f"split IN ({allowed})" in PATCHES.checks.values()
 
     def test_dataset_versions_bound_its_parameters(self):

@@ -9,7 +9,7 @@ Append-only means an existing version can never be changed, only superseded.
 from dataclasses import dataclass, fields
 from datetime import datetime
 
-from sarflood.data.chip_catalog import Split
+from sarflood.data.splits import PatchSplit
 from sarflood.spark_schema import column_definitions
 
 
@@ -18,8 +18,9 @@ class PatchRecord:
     """One square patch cut from a chip. Fractions are shares of the patch area."""
 
     patch_id: str
-    dataset_version: int
+    dataset_version: str
     chip_id: str
+    event: str
     split: str
     row_off: int
     col_off: int
@@ -33,12 +34,18 @@ class PatchRecord:
 
 @dataclass(frozen=True)
 class DatasetVersionRecord:
-    dataset_version: int
-    manifest_sha256: str
+    """The commit marker of a Dataset version, with the choices that define it."""
+
+    dataset_version: str  # sha256 of the sorted Patch manifest plus config_json
+    name: str  # v1, v2, ... in commit order; for people, not for joins
     n_patches: int
     patch_size: int
     stride: int
     min_valid_fraction: float
+    val_events: list[str]
+    label_stream_events: list[str]
+    excluded_chips: list[str]
+    config_json: str
     chips_table_version: int
     created_at: datetime
 
@@ -80,8 +87,8 @@ def _unit_interval_checks(row_type: type) -> dict[str, str]:
     }
 
 
-def _official_split_check() -> str:
-    return "split IN (" + ", ".join(f"'{split}'" for split in Split) + ")"
+def _known_split_check() -> str:
+    return "split IN (" + ", ".join(f"'{split}'" for split in PatchSplit) + ")"
 
 
 PATCHES = AppendOnlyTable(
@@ -90,7 +97,7 @@ PATCHES = AppendOnlyTable(
     comment="Model-ready patches per dataset_version; join dataset_versions before use",
     checks={
         **_unit_interval_checks(PatchRecord),
-        "official_split": _official_split_check(),
+        "known_split": _known_split_check(),
         "positive_patch_size": "patch_size > 0",
         "non_negative_offsets": "row_off >= 0 AND col_off >= 0",
     },

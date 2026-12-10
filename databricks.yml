@@ -113,6 +113,49 @@ resources:
               # Keep in step with the `ml` group in pyproject.toml. 1.5 requires numpy>=2,
               # which could replace the numpy that serverless preinstalls.
               - rasterio==1.4.4
+    measure_patches:
+      name: sarflood-measure-patches
+      tasks:
+        - task_key: measure_patches
+          spark_python_task:
+            python_file: ./jobs/build_dataset_version.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "${workspace.file_path}/configs/dataset.yaml"
+              - "--measure"
+          environment_key: sarflood_dataset
+          timeout_seconds: 1800
+      environments:
+        - environment_key: sarflood_dataset
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+              # Keep in step with the `ml` group in pyproject.toml (see check_chips).
+              - rasterio==1.4.4
+              - pyyaml==6.0.4
+    build_dataset_version:
+      name: sarflood-build-dataset-version
+      tasks:
+        - task_key: build_dataset_version
+          spark_python_task:
+            python_file: ./jobs/build_dataset_version.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "${workspace.file_path}/configs/dataset.yaml"
+          environment_key: sarflood_dataset
+          timeout_seconds: 3600
+      environments:
+        - environment_key: sarflood_dataset
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+              # Keep in step with the `ml` group in pyproject.toml (see check_chips).
+              - rasterio==1.4.4
+              - pyyaml==6.0.4
 
 targets:
   dev:
