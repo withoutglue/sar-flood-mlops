@@ -6,7 +6,7 @@ Usage (inside the Roihu container, from a Slurm job):
     python scripts/download_grd.py --dest /scratch/<project>/sarflood/grd
 
 Writes <dest>/parity/<product>.SAFE and <dest>/inference/<product>.SAFE. Safe to rerun:
-complete files are skipped.
+complete files are skipped. `--dry-run` prints the product IDs of each group and exits.
 """
 
 import argparse
@@ -26,19 +26,24 @@ from sarflood.ingest.grd_download import (
     parity_product_ids,
 )
 
-PARITY_CONFIG = Path("configs/parity_scenes.yaml")
-INFERENCE_CONFIG = Path("configs/inference_scenes.yaml")
+PARITY_CONFIG = Path("configs/parity_products.yaml")
+INFERENCE_CONFIG = Path("configs/inference_products.yaml")
 PRODUCT_WORKERS = 3
 CHECK_GROUP = "IW/VV"
 
 
 def main() -> int:
     args = parse_args()
-    archive = GrdArchive(store=SignedBlobStore(), fetch_item=fetch_planetary_computer_item)
     groups = {
         "parity": parity_product_ids(load_yaml(args.parity)),
         "inference": inference_product_ids(load_yaml(args.inference)),
     }
+    if args.dry_run:
+        for group, product_ids in groups.items():
+            print(f"{group}: {len(product_ids)} products")
+            print("\n".join(f"  {product_id}" for product_id in product_ids))
+        return 0
+    archive = GrdArchive(store=SignedBlobStore(), fetch_item=fetch_planetary_computer_item)
     reports = [
         report
         for group, product_ids in groups.items()
@@ -53,6 +58,7 @@ def main() -> int:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dest", type=Path, required=True)
+    parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--parity", type=Path, default=PARITY_CONFIG)
     parser.add_argument("--inference", type=Path, default=INFERENCE_CONFIG)
     return parser.parse_args()

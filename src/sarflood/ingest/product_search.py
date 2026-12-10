@@ -1,9 +1,9 @@
 """Find Sentinel-1 GRD products on the Planetary Computer STAC API.
 
 Two searches share the same rules:
-- `find_source_scenes`: trace a Sen1Floods11 chip back to the GRD product it was cut from
+- `find_source_products`: trace a Sen1Floods11 chip back to the GRD product it was cut from
   (same day, relative orbit and orbit direction).
-- `find_first_scene_after`: the first IW dual-pol (VV+VH) acquisition after a flood event,
+- `find_first_product_after`: the first IW dual-pol (VV+VH) acquisition after a flood event,
   as model input for inference.
 
 Adjacent frames of one pass overlap, so a frame containing the whole target wins over one that
@@ -29,12 +29,12 @@ STAC_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 StacSearch = Callable[[dict], list[dict]]  # STAC search parameters -> items as GeoJSON dicts
 
 
-class SceneNotFoundError(LookupError):
+class ProductNotFoundError(LookupError):
     """No GRD product matches the date, orbit and footprint."""
 
 
 @dataclass(frozen=True)
-class SceneQuery:
+class SourceProductQuery:
     footprint: dict  # GeoJSON Polygon
     acquired: date
     relative_orbit: int
@@ -49,7 +49,7 @@ class PostEventQuery:
 
 
 @dataclass(frozen=True)
-class SceneMatch:
+class ProductMatch:
     product_id: str
     platform: str
     start_datetime: str
@@ -61,8 +61,8 @@ class SceneMatch:
         return self.timeliness.startswith(NEAR_REAL_TIME_PREFIX)
 
 
-def query_for_chip(chip: StacChip, event: FloodEvent) -> SceneQuery:
-    return SceneQuery(
+def query_for_chip(chip: StacChip, event: FloodEvent) -> SourceProductQuery:
+    return SourceProductQuery(
         footprint=chip.footprint,
         acquired=chip.acquired,
         relative_orbit=event.rel_orbit_num,
@@ -70,10 +70,10 @@ def query_for_chip(chip: StacChip, event: FloodEvent) -> SceneQuery:
     )
 
 
-def find_source_scenes(query: SceneQuery, search: StacSearch) -> list[SceneMatch]:
+def find_source_products(query: SourceProductQuery, search: StacSearch) -> list[ProductMatch]:
     on_orbit = [item for item in search(search_params(query)) if _is_on_orbit(item, query)]
     if not on_orbit:
-        raise SceneNotFoundError(
+        raise ProductNotFoundError(
             f"no {GRD_COLLECTION} product on {query.acquired}, relative orbit "
             f"{query.relative_orbit} ({query.orbit_state}) over the footprint"
         )
@@ -81,10 +81,10 @@ def find_source_scenes(query: SceneQuery, search: StacSearch) -> list[SceneMatch
     return _prefer_archive_slices(_prefer_containing(matches))
 
 
-def find_first_scene_after(query: PostEventQuery, search: StacSearch) -> SceneMatch:
+def find_first_product_after(query: PostEventQuery, search: StacSearch) -> ProductMatch:
     usable = [item for item in search(post_event_search_params(query)) if _is_model_input(item)]
     if not usable:
-        raise SceneNotFoundError(
+        raise ProductNotFoundError(
             f"no IW VV+VH {GRD_COLLECTION} product within {query.window_days} days "
             f"after {query.after:%Y-%m-%d} over the footprint"
         )
@@ -93,7 +93,7 @@ def find_first_scene_after(query: PostEventQuery, search: StacSearch) -> SceneMa
     return min(candidates, key=lambda match: match.start_datetime)
 
 
-def search_params(query: SceneQuery) -> dict:
+def search_params(query: SourceProductQuery) -> dict:
     day = query.acquired.isoformat()
     return _grd_search(query.footprint, f"{day}T00:00:00Z/{day}T23:59:59Z")
 
@@ -132,7 +132,7 @@ def _grd_search(footprint: dict, datetime_range: str) -> dict:
     }
 
 
-def _is_on_orbit(item: dict, query: SceneQuery) -> bool:
+def _is_on_orbit(item: dict, query: SourceProductQuery) -> bool:
     properties = item["properties"]
     return (
         properties["sat:relative_orbit"] == query.relative_orbit
@@ -148,17 +148,17 @@ def _is_model_input(item: dict) -> bool:
     )
 
 
-def _prefer_containing(matches: list[SceneMatch]) -> list[SceneMatch]:
+def _prefer_containing(matches: list[ProductMatch]) -> list[ProductMatch]:
     return [match for match in matches if match.contains_target] or matches
 
 
-def _prefer_archive_slices(matches: list[SceneMatch]) -> list[SceneMatch]:
+def _prefer_archive_slices(matches: list[ProductMatch]) -> list[ProductMatch]:
     return [match for match in matches if not match.is_near_real_time] or matches
 
 
-def _to_match(item: dict, target: dict) -> SceneMatch:
+def _to_match(item: dict, target: dict) -> ProductMatch:
     properties = item["properties"]
-    return SceneMatch(
+    return ProductMatch(
         product_id=item["id"],
         platform=properties["platform"],
         start_datetime=properties["start_datetime"],

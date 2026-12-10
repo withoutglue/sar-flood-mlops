@@ -67,7 +67,7 @@ def parse_activation(detail: dict) -> FloodActivation:
 
 
 def polygon_from_wkt(wkt: str) -> dict:
-    """GeoJSON Polygon of the outline only: holes do not matter when searching for scenes."""
+    """GeoJSON Polygon of the outline only: holes do not matter when searching for Products."""
     match = POLYGON_WKT.match(wkt)
     if not match:
         raise UnsupportedGeometryError(f"expected a POLYGON, got {wkt[:40]!r}")

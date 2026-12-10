@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Protocol
 
 from sarflood.ingest.http import HTTP_TIMEOUT_S, get_json, retrying
-from sarflood.ingest.scene_search import GRD_COLLECTION, PC_STAC_URL
+from sarflood.ingest.product_search import GRD_COLLECTION, PC_STAC_URL
 
 MANIFEST = "manifest.safe"
 SAFE_SUFFIX = ".SAFE"
@@ -104,11 +104,11 @@ def blob_path(esa_path: str) -> str:
 
 
 def parity_product_ids(config: dict) -> list[str]:
-    return [scene["product_id"] for chip in config["chips"] for scene in chip["scenes"]]
+    return [product["product_id"] for chip in config["chips"] for product in chip["products"]]
 
 
 def inference_product_ids(config: dict) -> list[str]:
-    return [entry["scene"]["product_id"] for entry in config["scenes"]]
+    return [entry["product"]["product_id"] for entry in config["products"]]
 
 
 def fetch_planetary_computer_item(product_id: str) -> dict:

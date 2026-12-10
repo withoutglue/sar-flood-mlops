@@ -48,7 +48,7 @@ class UcSchema:
 
 
 _VOLUME_COMMENTS = {
-    Volume.RAW: "Source data as downloaded (Sen1Floods11, raw scenes)",
+    Volume.RAW: "Source data as downloaded (Sen1Floods11, GRD Products)",
     Volume.PATCHES: "Model-ready 256x256 patches and masks",
     Volume.LANDING: "Inference input: sigma0 dB GeoTIFFs (VV, VH), EPSG:4326, 10 m",
 }

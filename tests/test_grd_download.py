@@ -134,10 +134,10 @@ class TestGrdArchiveDownload:
 
 
 class TestProductIdsFromConfigs:
-    def test_parity_config_lists_every_scene_of_every_chip(self):
-        config = {"chips": [{"scenes": [{"product_id": "A"}, {"product_id": "B"}]}]}
+    def test_parity_config_lists_every_product_of_every_chip(self):
+        config = {"chips": [{"products": [{"product_id": "A"}, {"product_id": "B"}]}]}
         assert parity_product_ids(config) == ["A", "B"]
 
-    def test_inference_config_lists_each_scene(self):
-        config = {"scenes": [{"scene": {"product_id": "C"}}, {"scene": {"product_id": "D"}}]}
+    def test_inference_config_lists_each_product(self):
+        config = {"products": [{"product": {"product_id": "C"}}, {"product": {"product_id": "D"}}]}
         assert inference_product_ids(config) == ["C", "D"]
