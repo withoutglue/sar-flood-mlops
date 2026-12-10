@@ -3,7 +3,7 @@
 Two searches share the same rules:
 - `find_source_products`: trace a Sen1Floods11 chip back to the GRD product it was cut from
   (same day, relative orbit and orbit direction).
-- `find_first_product_after`: the first IW dual-pol (VV+VH) acquisition after a flood event,
+- `find_first_product_after`: the first IW dual-pol (VV+VH) acquisition after a flood Activation,
   as model input for inference.
 
 Adjacent frames of one pass overlap, so a frame containing the whole target wins over one that
@@ -23,7 +23,7 @@ SEARCH_LIMIT = 100
 NEAR_REAL_TIME_PREFIX = "NRT"  # `s1:product_timeliness` values such as "NRT-3h"
 MODEL_POLARIZATIONS = {"VV", "VH"}
 MODEL_INSTRUMENT_MODE = "IW"
-POST_EVENT_WINDOW_DAYS = 12
+POST_ACTIVATION_WINDOW_DAYS = 12
 STAC_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 StacSearch = Callable[[dict], list[dict]]  # STAC search parameters -> items as GeoJSON dicts
@@ -42,10 +42,10 @@ class SourceProductQuery:
 
 
 @dataclass(frozen=True)
-class PostEventQuery:
+class PostActivationQuery:
     footprint: dict  # GeoJSON Polygon
     after: datetime  # UTC
-    window_days: int = POST_EVENT_WINDOW_DAYS
+    window_days: int = POST_ACTIVATION_WINDOW_DAYS
 
 
 @dataclass(frozen=True)
@@ -81,8 +81,10 @@ def find_source_products(query: SourceProductQuery, search: StacSearch) -> list[
     return _prefer_archive_slices(_prefer_containing(matches))
 
 
-def find_first_product_after(query: PostEventQuery, search: StacSearch) -> ProductMatch:
-    usable = [item for item in search(post_event_search_params(query)) if _is_model_input(item)]
+def find_first_product_after(query: PostActivationQuery, search: StacSearch) -> ProductMatch:
+    usable = [
+        item for item in search(post_activation_search_params(query)) if _is_model_input(item)
+    ]
     if not usable:
         raise ProductNotFoundError(
             f"no IW VV+VH {GRD_COLLECTION} product within {query.window_days} days "
@@ -98,7 +100,7 @@ def search_params(query: SourceProductQuery) -> dict:
     return _grd_search(query.footprint, f"{day}T00:00:00Z/{day}T23:59:59Z")
 
 
-def post_event_search_params(query: PostEventQuery) -> dict:
+def post_activation_search_params(query: PostActivationQuery) -> dict:
     end = query.after + timedelta(days=query.window_days)
     return _grd_search(
         query.footprint, f"{query.after:{STAC_TIME_FORMAT}}/{end:{STAC_TIME_FORMAT}}"

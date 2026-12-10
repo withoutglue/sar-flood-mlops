@@ -1,6 +1,6 @@
 """Copernicus EMS Rapid Mapping flood activations, from the public dashboard API.
 
-`max_extent` is the activation-level flood extent statistic EMS reports; it ranks events by
+`max_extent` is the activation-level flood extent statistic EMS reports; it ranks Activations by
 size. The API rejects bursts of parallel requests (502), so details are fetched one by one.
 """
 

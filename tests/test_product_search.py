@@ -5,13 +5,13 @@ import pytest
 from sarflood.data.chip_catalog import FloodEvent, StacChip
 from sarflood.ingest.product_search import (
     GRD_COLLECTION,
-    PostEventQuery,
+    PostActivationQuery,
     ProductNotFoundError,
     SourceProductQuery,
     find_first_product_after,
     find_source_products,
     polygon_contains,
-    post_event_search_params,
+    post_activation_search_params,
     query_for_chip,
     search_params,
 )
@@ -122,42 +122,46 @@ class TestFindSourceProducts:
 
 
 AOI = square(30.0, -20.0, 0.5)
-POST_EVENT = PostEventQuery(footprint=AOI, after=datetime(2026, 1, 10), window_days=12)
+POST_ACTIVATION = PostActivationQuery(footprint=AOI, after=datetime(2026, 1, 10), window_days=12)
 
 
-def post_event_item(product_id: str, start: str, geometry=None, **kwargs) -> dict:
+def post_activation_item(product_id: str, start: str, geometry=None, **kwargs) -> dict:
     return grd_item(product_id, geometry or square(29, -21, 3), start=start, **kwargs)
 
 
 class TestFindFirstProductAfter:
-    def test_searches_the_window_after_the_event(self):
-        params = post_event_search_params(POST_EVENT)
+    def test_searches_the_window_after_the_activation(self):
+        params = post_activation_search_params(POST_ACTIVATION)
         assert params["datetime"] == "2026-01-10T00:00:00Z/2026-01-22T00:00:00Z"
         assert params["intersects"] == AOI
 
     def test_picks_the_earliest_dual_pol_iw_acquisition(self):
-        later = post_event_item("S1C_LATER", "2026-01-15T03:00:00Z")
-        earliest = post_event_item("S1D_EARLIEST", "2026-01-12T03:00:00Z")
-        single_pol = post_event_item("S1C_VV_ONLY", "2026-01-11T03:00:00Z", polarizations=["VV"])
-        wide_swath = post_event_item("S1C_EW", "2026-01-10T12:00:00Z", mode="EW")
+        later = post_activation_item("S1C_LATER", "2026-01-15T03:00:00Z")
+        earliest = post_activation_item("S1D_EARLIEST", "2026-01-12T03:00:00Z")
+        single_pol = post_activation_item(
+            "S1C_VV_ONLY", "2026-01-11T03:00:00Z", polarizations=["VV"]
+        )
+        wide_swath = post_activation_item("S1C_EW", "2026-01-10T12:00:00Z", mode="EW")
         search = search_returning(later, single_pol, earliest, wide_swath)
-        assert find_first_product_after(POST_EVENT, search).product_id == "S1D_EARLIEST"
+        assert find_first_product_after(POST_ACTIVATION, search).product_id == "S1D_EARLIEST"
 
     def test_a_frame_containing_the_whole_aoi_beats_an_earlier_partial_one(self):
-        partial = post_event_item("S1C_PARTIAL", "2026-01-11T03:00:00Z", square(30.2, -21, 3))
-        containing = post_event_item("S1D_CONTAINS", "2026-01-14T03:00:00Z")
-        match = find_first_product_after(POST_EVENT, search_returning(partial, containing))
+        partial = post_activation_item("S1C_PARTIAL", "2026-01-11T03:00:00Z", square(30.2, -21, 3))
+        containing = post_activation_item("S1D_CONTAINS", "2026-01-14T03:00:00Z")
+        match = find_first_product_after(POST_ACTIVATION, search_returning(partial, containing))
         assert (match.product_id, match.contains_target) == ("S1D_CONTAINS", True)
 
     def test_falls_back_to_the_earliest_partial_frame(self):
-        partial = post_event_item("S1C_PARTIAL", "2026-01-11T03:00:00Z", square(30.2, -21, 3))
-        match = find_first_product_after(POST_EVENT, search_returning(partial))
+        partial = post_activation_item("S1C_PARTIAL", "2026-01-11T03:00:00Z", square(30.2, -21, 3))
+        match = find_first_product_after(POST_ACTIVATION, search_returning(partial))
         assert (match.product_id, match.contains_target) == ("S1C_PARTIAL", False)
 
     def test_no_dual_pol_iw_product_in_the_window_raises(self):
-        single_pol = post_event_item("S1C_VV_ONLY", "2026-01-11T03:00:00Z", polarizations=["VV"])
+        single_pol = post_activation_item(
+            "S1C_VV_ONLY", "2026-01-11T03:00:00Z", polarizations=["VV"]
+        )
         with pytest.raises(ProductNotFoundError, match="2026-01-10"):
-            find_first_product_after(POST_EVENT, search_returning(single_pol))
+            find_first_product_after(POST_ACTIVATION, search_returning(single_pol))
 
 
 class TestPolygonContains:
