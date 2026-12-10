@@ -175,6 +175,29 @@ resources:
               - rasterio==1.4.4
               # Skinny: no server deps, so the preinstalled numpy/pandas stay as they are.
               - mlflow-skinny==3.18.0
+    batch_inference:
+      name: sarflood-batch-inference
+      # Development mode pauses this schedule; prod runs it. Run by hand with `bundle run`.
+      schedule:
+        quartz_cron_expression: "0 0 6 * * ?"
+        timezone_id: UTC
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: batch_inference
+          spark_python_task:
+            python_file: ./jobs/batch_inference.py
+            parameters: ["${var.catalog}", "${var.schema}", "water_mask"]
+          environment_key: sarflood_mlflow
+          timeout_seconds: 3600
+      environments:
+        - environment_key: sarflood_mlflow
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+              # Keep in step with train_baseline: the Champion was logged with these.
+              - rasterio==1.4.4
+              - mlflow-skinny==3.18.0
 
 targets:
   dev:

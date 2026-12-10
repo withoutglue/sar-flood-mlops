@@ -17,6 +17,7 @@ class Volume(StrEnum):
     RAW = "raw"
     PATCHES = "patches"
     LANDING = "landing"
+    PREDICTIONS = "predictions"
 
     @property
     def comment(self) -> str:
@@ -51,6 +52,7 @@ _VOLUME_COMMENTS = {
     Volume.RAW: "Source data as downloaded (Sen1Floods11, GRD Products)",
     Volume.PATCHES: "Model-ready 256x256 patches and masks",
     Volume.LANDING: "Inference input: sigma0 dB GeoTIFFs (VV, VH), EPSG:4326, 10 m",
+    Volume.PREDICTIONS: "Batch inference output: Water mask GeoTIFFs per model version",
 }
 
 

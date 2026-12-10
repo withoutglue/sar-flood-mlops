@@ -37,5 +37,5 @@ class TestVolume:
     def test_every_volume_has_a_comment(self):
         assert all(volume.comment for volume in Volume)
 
-    def test_volume_names_are_the_planned_three(self):
-        assert {str(v) for v in Volume} == {"raw", "patches", "landing"}
+    def test_volume_names_are_the_planned_four(self):
+        assert {str(v) for v in Volume} == {"raw", "patches", "landing", "predictions"}
