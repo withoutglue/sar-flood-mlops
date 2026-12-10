@@ -6,6 +6,7 @@ from sarflood.data.dataset_version import (
     DatasetConfig,
     ManifestEntry,
     dataset_version_id,
+    load_chip_path_config,
     load_dataset_config,
 )
 from sarflood.data.splits import SplitConfig
@@ -69,3 +70,8 @@ class TestLoadDatasetConfig:
         assert config.chip_path == ChipPathConfig(vv_clip_db=(-25.0, 0.0), vh_clip_db=(-30.0, -5.0))
         assert config.splits.label_stream_events == {"Mekong", "Somalia"}
         assert config.patch_size == 256
+
+
+class TestLoadChipPathConfig:
+    def test_reads_the_chip_path_back_from_the_stored_config_json(self):
+        assert load_chip_path_config(CONFIG.canonical_json()) == CONFIG.chip_path

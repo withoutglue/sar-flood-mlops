@@ -51,10 +51,7 @@ def load_dataset_config(path: Path) -> DatasetConfig:
     raw = yaml.safe_load(path.read_text())
     chip_path, splits = raw["chip_path"], raw["splits"]
     return DatasetConfig(
-        chip_path=ChipPathConfig(
-            vv_clip_db=_db_range(chip_path["vv_clip_db"]),
-            vh_clip_db=_db_range(chip_path["vh_clip_db"]),
-        ),
+        chip_path=_chip_path_config(chip_path),
         splits=SplitConfig(
             val_events=frozenset(splits["val_events"]),
             label_stream_events=frozenset(splits["label_stream_events"]),
@@ -63,6 +60,11 @@ def load_dataset_config(path: Path) -> DatasetConfig:
         patch_size=raw["patch_size"],
         min_valid_fraction=_optional_float(raw["min_valid_fraction"]),
     )
+
+
+def load_chip_path_config(config_json: str) -> ChipPathConfig:
+    """The Chip path settings from a `dataset_versions.config_json` value."""
+    return _chip_path_config(json.loads(config_json)["chip_path"])
 
 
 def dataset_version_id(manifest: Iterable[ManifestEntry], config: DatasetConfig) -> str:
@@ -75,6 +77,13 @@ def dataset_version_id(manifest: Iterable[ManifestEntry], config: DatasetConfig)
 
 def _manifest_line(entry: ManifestEntry) -> str:
     return json.dumps(asdict(entry), sort_keys=True) + "\n"
+
+
+def _chip_path_config(raw: dict) -> ChipPathConfig:
+    return ChipPathConfig(
+        vv_clip_db=_db_range(raw["vv_clip_db"]),
+        vh_clip_db=_db_range(raw["vh_clip_db"]),
+    )
 
 
 def _db_range(values: list) -> tuple[float, float]:

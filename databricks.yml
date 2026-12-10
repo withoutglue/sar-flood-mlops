@@ -156,6 +156,25 @@ resources:
               # Keep in step with the `ml` group in pyproject.toml (see check_chips).
               - rasterio==1.4.4
               - pyyaml==6.0.4
+    train_baseline:
+      name: sarflood-train-baseline
+      tasks:
+        - task_key: train_baseline
+          spark_python_task:
+            python_file: ./jobs/train_baseline.py
+            parameters: ["${var.catalog}", "${var.schema}", "v1", "water_mask"]
+          environment_key: sarflood_mlflow
+          timeout_seconds: 3600
+      environments:
+        - environment_key: sarflood_mlflow
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+              # Keep in step with the `ml` group in pyproject.toml (see check_chips).
+              - rasterio==1.4.4
+              # Skinny: no server deps, so the preinstalled numpy/pandas stay as they are.
+              - mlflow-skinny==3.18.0
 
 targets:
   dev:
