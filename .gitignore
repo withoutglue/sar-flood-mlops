@@ -31,3 +31,6 @@ checkpoints/
 .DS_Store
 .idea/
 .vscode/
+
+# Local issue tracker (agent skills)
+.scratch/
