@@ -11,7 +11,9 @@ patch_size: 256
 
 # Chosen from the measured Patch valid-fraction distribution (`--measure` run). Applies to
 # train, val and label_stream; the Test split and Bolivia set keep every Patch.
-min_valid_fraction: null
+# Measured 2026-12-10 (1780 Patches): the only clear mode below 0.3 is near-empty Patches
+# (< 0.05: 47 train, 1 label_stream, 0 val); 0.05-0.3 holds ~30 more. 0.1 drops 58 Patches.
+min_valid_fraction: 0.1
 
 splits:
   # Official train/valid Chips of these Events go to val; the rest go to train.
