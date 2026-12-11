@@ -57,6 +57,19 @@ DEM on the Scene grid). The job reads the Scene back through the inference input
 fails if it breaks it. It also downloads the POEORB from ESA STEP, the NASADEM tiles from
 Planetary Computer and the EGM96 geoid grid from cdn.proj.org, so compute nodes need outbound HTTPS.
 
+## Parity check: all parity Products → Scenes → compare with the GEE Chips
+
+```bash
+source ~/.sarflood.env
+sbatch --account=<project> --partition=<partition> slurm/parity_check.sh
+```
+
+Runs the Raw path on each Chip in `configs/parity_products.yaml`, then
+`scripts/parity_check.py`, which reads each Chip from the public Sen1Floods11 bucket. It writes
+`$SARFLOOD_SCENE_DIR/parity/check/`: `parity.json`, `<chip>_diff.tif` (Scene − Chip, dB, on
+the Chip grid) and `<chip>_diff_{vv,vh}.png` (−3 dB blue … +3 dB red, black = no data). The job
+exits 1 when a Chip fails (median |Δ| ≥ 1 dB in a polarisation).
+
 ## Rebuild after changing `environment.yml`
 
 Same as the build, but remove the old installation first (`rm -rf /projappl/<project>/sarflood-env`),
