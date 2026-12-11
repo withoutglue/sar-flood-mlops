@@ -5,6 +5,7 @@ form as the Sen1Floods11 Chips. A file that breaks it raises `SceneContractError
 violation, so it is never predicted.
 """
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,7 +20,9 @@ from sarflood.preprocess.chips import CHANNELS
 
 EXPECTED_EPSG = 4326
 PIXEL_SIZE_M = 10.0
-METERS_PER_DEGREE = 111_319.49  # at the equator; the Chips use this fixed degree spacing
+EARTH_EQUATORIAL_RADIUS_M = 6_378_137.0  # WGS 84
+# At the equator; the Chips (GEE exports at 10 m in EPSG:4326) use this fixed degree spacing.
+METERS_PER_DEGREE = 2 * math.pi * EARTH_EQUATORIAL_RADIUS_M / 360
 PIXEL_SIZE_DEG = PIXEL_SIZE_M / METERS_PER_DEGREE
 PIXEL_SIZE_TOLERANCE = 0.01  # relative
 PROCESSING_CHAIN_TAG = "PROCESSING_CHAIN_VERSION"

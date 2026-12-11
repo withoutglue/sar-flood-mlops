@@ -41,6 +41,22 @@ sbatch --account=<project> --partition=<partition> slurm/download_grd.sh
 About 33 GB for the 18 products in `configs/`. Scratch is cleaned after 90–180 days, so
 the SAFE folders are a cache that the job can always recreate.
 
+## Raw path: one parity Product → Scene
+
+Needs the parity Products from the download job. Add
+`export SARFLOOD_SCENE_DIR=/scratch/<project>/sarflood/scenes` to `~/.sarflood.env`, then:
+
+```bash
+source ~/.sarflood.env
+sbatch --account=<project> --partition=<partition> slurm/raw_path.sh Ghana_141910
+sacct -j <jobid> --format=JobID,State,Elapsed,MaxRSS,ReqMem,AllocCPUS
+```
+
+Writes `$SARFLOOD_SCENE_DIR/parity/<chip>_<product>.tif` (the Scene) and `<…>.dem.tif` (the
+DEM on the Scene grid). The job reads the Scene back through the inference input contract and
+fails if it breaks it. It also downloads the POEORB from ESA STEP, the NASADEM tiles from
+Planetary Computer and the EGM96 geoid grid from cdn.proj.org, so compute nodes need outbound HTTPS.
+
 ## Rebuild after changing `environment.yml`
 
 Same as the build, but remove the old installation first (`rm -rf /projappl/<project>/sarflood-env`),
