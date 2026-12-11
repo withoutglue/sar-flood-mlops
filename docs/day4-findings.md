@@ -31,4 +31,4 @@ Date: 2026-12-10. Databricks Free Edition (`workspace.sarflood_dev`), Dataset ve
 
 ## Open items
 - Per-image Otsu comparison on the Test split (see above).
-- Not done today from the Day 4 plan: Parity check (Raw path vs. GEE Chips), and the gate code with bootstrap tests.
+- Not done today from the Day 4 plan: the gate code with bootstrap tests. The Parity check ran on 2026-12-11 and passed (`docs/parity-findings.md`).
