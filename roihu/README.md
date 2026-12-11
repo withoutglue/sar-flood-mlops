@@ -79,7 +79,9 @@ Needs the inference Products from the download job. One array task per Product i
 source ~/.sarflood.env
 sbatch --account=<project> --partition=<partition> slurm/inference_products.sh
 sacct -j <jobid> --format=JobID,State,Elapsed,MaxRSS,ReqMem,AllocCPUS
-python scripts/run_inference_products.py report --scene-dir "$SARFLOOD_SCENE_DIR/inference"
+# on the login node, with the container's Python:
+PATH="$SARFLOOD_ENV/bin:$PATH" PYTHONPATH=src \
+    python scripts/run_inference_products.py report --scene-dir "$SARFLOOD_SCENE_DIR/inference"
 ```
 
 Writes `$SARFLOOD_SCENE_DIR/inference/<activation>_AOI<nn>_<product>.tif` and one

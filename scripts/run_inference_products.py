@@ -18,7 +18,6 @@ import sys
 import time
 from pathlib import Path
 
-import rasterio
 import yaml
 
 from sarflood.raw_path.entrypoint import find_safe_dir, peak_memory_gib
@@ -79,7 +78,9 @@ def run_raw_path_outcome(
     product: InferenceProduct, grd_dir: Path, scene_path: Path
 ) -> ProductOutcome:
     """One Raw path run; any error becomes a failed outcome instead of a lost traceback."""
-    from sarflood.raw_path.chain import run_raw_path  # local import: only Roihu has sarsen
+    import rasterio  # local imports: `report` runs on a login node without the container
+
+    from sarflood.raw_path.chain import run_raw_path
 
     started = time.monotonic()
     try:
