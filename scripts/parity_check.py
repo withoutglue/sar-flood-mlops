@@ -68,7 +68,7 @@ def check_chip(chip: dict, args: argparse.Namespace) -> dict:
     product_id = chip["products"][0]["product_id"]
     scene = read_scene(args.scene_dir / f"{chip_id}_{product_id}.tif")
     gee_chip = read_gee_chip(chip_id, args.chip_root or CHIP_URL_ROOT)
-    parity = compare_on_chip_grid(DbRaster(scene.db, scene.transform), gee_chip)
+    parity = compare_on_chip_grid(DbRaster(scene.read(), scene.transform), gee_chip)
     write_difference_maps(parity.difference_db, gee_chip.transform, args.out_dir / chip_id)
     return result_row(chip, parity, scene.processing_chain_version)
 

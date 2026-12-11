@@ -60,7 +60,7 @@ class TestPsi:
 class TestSceneHistogram:
     def test_counts_chip_path_values_not_db(self):
         db = np.stack([np.full((4, 4), -12.5), np.full((4, 4), -17.5)]).astype(np.float32)
-        histogram = scene_histogram(db, CHIP_PATH, BackscatterHistogram.empty(n_bins=4))
+        histogram = scene_histogram([db], CHIP_PATH, BackscatterHistogram.empty(n_bins=4))
         # -12.5 dB is 0.5 of the VV clip range and -17.5 dB is 0.5 of the VH one: bin 2 of 4
         np.testing.assert_array_equal(histogram.counts, [[0, 0, 16, 0], [0, 0, 16, 0]])
 
@@ -68,13 +68,19 @@ class TestSceneHistogram:
         db = np.full((2, 3, 3), -10.0, dtype=np.float32)
         db[0, 0, 0] = np.nan
         db[1, 2, 2] = np.nan
-        histogram = scene_histogram(db, CHIP_PATH, BackscatterHistogram.empty(n_bins=4))
+        histogram = scene_histogram([db], CHIP_PATH, BackscatterHistogram.empty(n_bins=4))
         np.testing.assert_array_equal(histogram.counts.sum(axis=1), [7, 7])
+
+    def test_strips_of_one_scene_add_up(self):
+        water = np.stack([np.full((2, 4), -12.5), np.full((2, 4), -17.5)]).astype(np.float32)
+        dry = np.full((2, 1, 4), -1.0, dtype=np.float32)  # VV bin 3, VH clipped to bin 3
+        histogram = scene_histogram([water, dry], CHIP_PATH, BackscatterHistogram.empty(n_bins=4))
+        np.testing.assert_array_equal(histogram.counts, [[0, 0, 8, 4], [0, 0, 8, 4]])
 
     def test_uses_the_bins_of_the_reference(self):
         reference = BackscatterHistogram.empty(n_bins=7)
         db = np.full((2, 2, 2), -10.0, dtype=np.float32)
-        histogram = scene_histogram(db, CHIP_PATH, reference)
+        histogram = scene_histogram([db], CHIP_PATH, reference)
         np.testing.assert_array_equal(histogram.bin_edges, reference.bin_edges)
 
 

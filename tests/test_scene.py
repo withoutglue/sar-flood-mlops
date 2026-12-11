@@ -7,7 +7,12 @@ import pytest
 import rasterio
 from rasterio.transform import from_origin
 
-from sarflood.scene import GEE_PROCESSING_CHAIN, SceneContractError, read_scene
+from sarflood.scene import (
+    CONTRACT_SAMPLE_SIDE,
+    GEE_PROCESSING_CHAIN,
+    SceneContractError,
+    read_scene,
+)
 
 PIXEL_DEG = 8.983152841195215e-05  # 10 m at the equator, as in the Sen1Floods11 Chips
 TRANSFORM = from_origin(-65.0, -14.0, PIXEL_DEG, PIXEL_DEG)
@@ -41,7 +46,7 @@ class TestAcceptedScene:
         scene = read_scene(write_scene(tmp_path / "Bolivia_103757_S1Hand.tif", sigma0_db()))
         assert scene.scene_id == "Bolivia_103757_S1Hand"
         assert scene.path == tmp_path / "Bolivia_103757_S1Hand.tif"
-        assert scene.db.shape == (2, 8, 6) and scene.db.dtype == np.float32
+        assert scene.shape == (8, 6)
         assert scene.crs == "EPSG:4326"
         assert scene.transform == TRANSFORM
 
@@ -49,7 +54,8 @@ class TestAcceptedScene:
         pixels = sigma0_db()
         pixels[1, 0, 0] = -9999.0
         scene = read_scene(write_scene(tmp_path / "s.tif", pixels, nodata=-9999.0))
-        assert np.isnan(scene.db[1, 0, 0]) and np.isfinite(scene.db[0, 0, 0])
+        db = scene.read()
+        assert np.isnan(db[1, 0, 0]) and np.isfinite(db[0, 0, 0])
 
     def test_processing_chain_version_comes_from_the_tag(self, tmp_path):
         tags = {"PROCESSING_CHAIN_VERSION": "raw-path-0.1"}
@@ -59,6 +65,28 @@ class TestAcceptedScene:
     def test_untagged_scene_is_a_gee_chip(self, tmp_path):
         scene = read_scene(write_scene(tmp_path / "s.tif", sigma0_db()))
         assert scene.processing_chain_version == GEE_PROCESSING_CHAIN
+
+
+class TestStrips:
+    def test_strips_cover_the_scene_top_to_bottom_with_a_shorter_last_strip(self, tmp_path):
+        pixels = np.arange(2 * 10 * 3, dtype=np.float32).reshape(2, 10, 3) / 10 - 15.0
+        scene = read_scene(write_scene(tmp_path / "s.tif", pixels))
+        strips = list(scene.strips(rows=4))
+        assert [strip.first_row for strip in strips] == [0, 4, 8]
+        assert [strip.db.shape for strip in strips] == [(2, 4, 3), (2, 4, 3), (2, 2, 3)]
+        np.testing.assert_array_equal(np.concatenate([s.db for s in strips], axis=1), pixels)
+
+    def test_strips_turn_declared_nodata_into_nan(self, tmp_path):
+        pixels = sigma0_db()
+        pixels[0, 7, 5] = -9999.0
+        scene = read_scene(write_scene(tmp_path / "s.tif", pixels, nodata=-9999.0))
+        last = list(scene.strips(rows=8))[-1]
+        assert last.db.dtype == np.float32 and np.isnan(last.db[0, 7, 5])
+
+    def test_read_gives_the_whole_scene(self, tmp_path):
+        pixels = sigma0_db(rows=5, cols=4)
+        scene = read_scene(write_scene(tmp_path / "s.tif", pixels))
+        np.testing.assert_array_equal(scene.read(), pixels)
 
 
 class TestRejectedScene:
@@ -92,6 +120,12 @@ class TestRejectedScene:
     def test_scene_without_backscatter(self, tmp_path):
         path = write_scene(tmp_path / "s.tif", sigma0_db(vv=np.nan, vh=np.nan))
         with pytest.raises(SceneContractError, match="no backscatter"):
+            read_scene(path)
+
+    def test_linear_backscatter_in_a_scene_larger_than_the_contract_sample(self, tmp_path):
+        rows = 3 * CONTRACT_SAMPLE_SIDE
+        path = write_scene(tmp_path / "s.tif", sigma0_db(rows=rows, cols=4, vv=0.06, vh=0.01))
+        with pytest.raises(SceneContractError, match="dB"):
             read_scene(path)
 
     def test_file_that_is_not_a_geotiff(self, tmp_path):

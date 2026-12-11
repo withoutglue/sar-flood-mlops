@@ -24,6 +24,22 @@ class GcpGrid:
     longitude: np.ndarray  # (rows, cols)
 
 
+def clip_to_footprint(gcps: GcpGrid, box: BoundingBox) -> BoundingBox:
+    """`box` cut to the lon/lat extent of the Product's GCPs.
+
+    An EMS AOI can reach past the Product's frame; without the cut the Scene would carry a
+    border of no data. The extent is a bounding box of a tilted swath, so the Scene's corners
+    can still be no data.
+    """
+    west = max(box.west, float(gcps.longitude.min()))
+    east = min(box.east, float(gcps.longitude.max()))
+    south = max(box.south, float(gcps.latitude.min()))
+    north = min(box.north, float(gcps.latitude.max()))
+    if not (west < east and south < north):
+        raise ValueError(f"{box} is outside the Product's GCP footprint")
+    return BoundingBox(west, south, east, north)
+
+
 def measurement_window(gcps: GcpGrid, box: BoundingBox) -> tuple[slice, slice]:
     """Line and pixel slices of the image that cover `box`."""
     if not _overlaps(gcps, box):

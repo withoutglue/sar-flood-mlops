@@ -3,9 +3,13 @@
 The contract: a GeoTIFF with two bands (VV, VH) of sigma0 dB, in EPSG:4326 at 10 m, the same
 form as the Sen1Floods11 Chips. A file that breaks it raises `SceneContractError` naming every
 violation, so it is never predicted.
+
+A Scene from the Raw path can hold hundreds of millions of pixels, so opening one reads only
+its header and a decimated sample for the dB check. The pixels are read in row strips.
 """
 
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,7 +17,9 @@ import numpy as np
 import rasterio
 from affine import Affine
 from rasterio.crs import CRS
+from rasterio.enums import Resampling
 from rasterio.errors import RasterioIOError
+from rasterio.windows import Window
 
 from sarflood.data.chip_checks import DB_PERCENTILES, SANE_DB_RANGE
 from sarflood.preprocess.chips import CHANNELS
@@ -27,6 +33,8 @@ PIXEL_SIZE_DEG = PIXEL_SIZE_M / METERS_PER_DEGREE
 PIXEL_SIZE_TOLERANCE = 0.01  # relative
 PROCESSING_CHAIN_TAG = "PROCESSING_CHAIN_VERSION"
 GEE_PROCESSING_CHAIN = "sen1floods11-gee"  # untagged Scenes are Sen1Floods11 Chips
+SCENE_SUFFIXES = (".tif", ".tiff")
+CONTRACT_SAMPLE_SIDE = 2048  # the dB check reads at most this many rows and columns
 
 
 class SceneContractError(ValueError):
@@ -34,17 +42,34 @@ class SceneContractError(ValueError):
 
 
 @dataclass(frozen=True)
+class SceneStrip:
+    first_row: int
+    db: np.ndarray  # (2, rows, cols) float32 sigma0 dB [VV, VH], NaN = no data
+
+
+@dataclass(frozen=True)
 class Scene:
+    """A Scene that passed the contract check. Its pixels stay on disk until read."""
+
     scene_id: str
     path: Path
-    db: np.ndarray  # (2, rows, cols) float32 sigma0 dB [VV, VH], NaN = no data
     crs: str
     transform: Affine
+    shape: tuple[int, int]  # (rows, cols)
     processing_chain_version: str
 
-    @property
-    def shape(self) -> tuple[int, int]:
-        return self.db.shape[1:]
+    def strips(self, rows: int) -> Iterator[SceneStrip]:
+        """The Scene top to bottom, `rows` rows at a time; the last strip may be shorter."""
+        height, width = self.shape
+        with rasterio.open(self.path) as dataset:
+            for first_row in range(0, height, rows):
+                window = Window(0, first_row, width, min(rows, height - first_row))
+                yield SceneStrip(first_row, _read_db(dataset, window=window))
+
+    def read(self) -> np.ndarray:
+        """The whole Scene at once: only for Scenes known to be small, such as Chips."""
+        with rasterio.open(self.path) as dataset:
+            return _read_db(dataset)
 
 
 def scene_id(path: Path) -> str:
@@ -53,24 +78,37 @@ def scene_id(path: Path) -> str:
 
 
 def read_scene(path: Path) -> Scene:
+    """Open a Scene and check the contract; raises `SceneContractError` if it breaks it."""
     try:
         with rasterio.open(path) as dataset:
-            db = dataset.read(masked=True).astype(np.float32).filled(np.nan)
+            sample = _read_db(dataset, out_shape=_sample_shape(dataset))
             crs, transform = dataset.crs, dataset.transform
+            shape = (dataset.height, dataset.width)
             tags = dataset.tags()
     except RasterioIOError as error:
         raise SceneContractError(f"{scene_id(path)}: not a readable GeoTIFF: {error}") from None
-    violations = contract_violations(db, crs, transform)
+    violations = contract_violations(sample, crs, transform)
     if violations:
         raise SceneContractError(f"{scene_id(path)}: not a Scene: " + "; ".join(violations))
     return Scene(
         scene_id=scene_id(path),
         path=path,
-        db=db,
         crs=crs.to_string(),
         transform=transform,
+        shape=shape,
         processing_chain_version=tags.get(PROCESSING_CHAIN_TAG, GEE_PROCESSING_CHAIN),
     )
+
+
+def _read_db(dataset, **read_options) -> np.ndarray:
+    masked = dataset.read(masked=True, resampling=Resampling.nearest, **read_options)
+    return masked.astype(np.float32).filled(np.nan)
+
+
+def _sample_shape(dataset) -> tuple[int, int, int]:
+    """Every pixel of a small Scene; an evenly decimated grid of a large one."""
+    step = math.ceil(max(dataset.height, dataset.width) / CONTRACT_SAMPLE_SIDE)
+    return dataset.count, math.ceil(dataset.height / step), math.ceil(dataset.width / step)
 
 
 def contract_violations(db: np.ndarray, crs: CRS | None, transform: Affine) -> list[str]:

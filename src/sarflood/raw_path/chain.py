@@ -37,7 +37,7 @@ from sarflood.raw_path.radiometry import (
     range_noise,
     to_db,
 )
-from sarflood.raw_path.window import GcpGrid, measurement_window
+from sarflood.raw_path.window import GcpGrid, clip_to_footprint, measurement_window
 from sarflood.scene import EXPECTED_EPSG, PROCESSING_CHAIN_TAG, Scene, read_scene
 
 RAW_PATH_VERSION = "raw-path-1"  # bump whenever a step or parameter of the chain changes
@@ -55,8 +55,13 @@ def processing_chain_version() -> str:
 
 
 def run_raw_path(safe_dir: Path, box: BoundingBox, output: Path) -> Scene:
-    """Write the Scene for `box` from the Product in `safe_dir`; returns it as read back."""
+    """Write the Scene for `box` from the Product in `safe_dir`; returns it as read back.
+
+    The Scene covers `box` cut to the Product's footprint, so an AOI that reaches past the
+    Product's frame does not give a Scene with a wide border of no data.
+    """
     product_id = safe_dir.name.removesuffix(".SAFE")
+    box = clip_to_footprint(product_gcps(safe_dir), box)
     orbit = fetch_precise_orbit(product_id)
     grid = scene_grid(box)
     dem_path = write_scene_dem(box, grid, dem_sidecar(output))
@@ -92,6 +97,21 @@ def terrain_corrected_sigma0(
     if sigma0.shape != (grid.height, grid.width):
         raise RuntimeError(f"sarsen returned {sigma0.shape}, expected the DEM grid {grid}")
     return sigma0
+
+
+def product_gcps(safe_dir: Path) -> GcpGrid:
+    """The Product's GCP grid; VV and VH share it."""
+    gcp, _ = open_dataset_autodetect(str(safe_dir), group=f"{SWATH_MODE}/{CHANNELS[0].upper()}/gcp")
+    return gcp_grid(gcp)
+
+
+def gcp_grid(gcp: xr.Dataset) -> GcpGrid:
+    return GcpGrid(
+        lines=gcp.line.values,
+        pixels=gcp.pixel.values,
+        latitude=gcp.latitude.values,
+        longitude=gcp.longitude.values,
+    )
 
 
 def dem_sidecar(scene_path: Path) -> Path:
@@ -153,14 +173,7 @@ class Sigma0Product(Sentinel1SarProduct):
 
     @functools.cached_property
     def _window(self) -> tuple[slice, slice]:
-        gcp = self.gcp
-        grid = GcpGrid(
-            lines=gcp.line.values,
-            pixels=gcp.pixel.values,
-            latitude=gcp.latitude.values,
-            longitude=gcp.longitude.values,
-        )
-        return measurement_window(grid, self.box)
+        return measurement_window(gcp_grid(self.gcp), self.box)
 
     def _noise_power(self, digital_number: xr.DataArray) -> xr.DataArray:
         """Thermal noise power: range LUT times azimuth scaling, on the image window."""

@@ -38,8 +38,8 @@ class TestShiftedScene:
         source = write_scene(tmp_path / "Bolivia_103757_S1Hand.tif", sigma0_db(vv=-12, vh=-20))
         target = write_shifted_scene(source, tmp_path / "shifted.tif", offset_db=4.0)
         scene = read_scene(target)
-        np.testing.assert_array_equal(scene.db[0], -8.0)
-        np.testing.assert_array_equal(scene.db[1], -16.0)
+        np.testing.assert_array_equal(scene.read()[0], -8.0)
+        np.testing.assert_array_equal(scene.read()[1], -16.0)
         original = read_scene(source)
         assert (scene.crs, scene.transform) == (original.crs, original.transform)
 
@@ -49,8 +49,9 @@ class TestShiftedScene:
         pixels[1, 1, 1] = -9999.0
         source = write_scene(tmp_path / "source.tif", pixels, nodata=-9999.0)
         scene = read_scene(write_shifted_scene(source, tmp_path / "shifted.tif", offset_db=4.0))
-        assert np.isnan(scene.db[0, 0, 0]) and np.isnan(scene.db[1, 1, 1])
-        assert np.isfinite(scene.db).sum() == pixels.size - 2
+        db = scene.read()
+        assert np.isnan(db[0, 0, 0]) and np.isnan(db[1, 1, 1])
+        assert np.isfinite(db).sum() == pixels.size - 2
 
     def test_processing_chain_version_names_the_shift(self, tmp_path):
         source = write_scene(tmp_path / "source.tif", sigma0_db())

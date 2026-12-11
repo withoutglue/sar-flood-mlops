@@ -70,6 +70,36 @@ Runs the Raw path on each Chip in `configs/parity_products.yaml`, then
 the Chip grid) and `<chip>_diff_{vv,vh}.png` (−3 dB blue … +3 dB red, black = no data). The job
 exits 1 when a Chip fails (median |Δ| ≥ 1 dB in a polarisation).
 
+## Inference Products → Scenes → `landing/`
+
+Needs the inference Products from the download job. One array task per Product in
+`configs/inference_products.yaml`; each Scene covers its EMS AOI box cut to the Product's footprint:
+
+```bash
+source ~/.sarflood.env
+sbatch --account=<project> --partition=<partition> slurm/inference_products.sh
+sacct -j <jobid> --format=JobID,State,Elapsed,MaxRSS,ReqMem,AllocCPUS
+python scripts/run_inference_products.py report --scene-dir "$SARFLOOD_SCENE_DIR/inference"
+```
+
+Writes `$SARFLOOD_SCENE_DIR/inference/<activation>_AOI<nn>_<product>.tif` and one
+`outcomes/<scene>.json` per task, also when the task fails. The report lists every Product as
+OK (size, POEORB file, runtime, peak memory), FAILED (with the reason) or MISSING (no outcome:
+never ran, or killed, e.g. out of memory: check `sacct`). It exits 1 unless all 14 are OK.
+Rerun only what failed with `--array=<indices>`; done Products are skipped anyway.
+
+Then upload the Scenes. Add `export DATABRICKS_HOST=…` and `export DATABRICKS_TOKEN=…` (the PAT)
+to `~/.sarflood.env`:
+
+```bash
+source ~/.sarflood.env
+sbatch --account=<project> --partition=<partition> slurm/upload_scenes.sh sarflood_dev
+```
+
+Only Scenes with an OK outcome are uploaded. Rerunnable: a Scene already in `landing/` with the
+same size is skipped. One with the same name and another size is never overwritten, and the job
+fails naming it.
+
 ## Rebuild after changing `environment.yml`
 
 Same as the build, but remove the old installation first (`rm -rf /projappl/<project>/sarflood-env`),

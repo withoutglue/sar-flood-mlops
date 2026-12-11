@@ -192,7 +192,8 @@ resources:
             python_file: ./jobs/batch_inference.py
             parameters: ["${var.catalog}", "${var.schema}", "water_mask"]
           environment_key: sarflood_mlflow
-          timeout_seconds: 3600
+          # Raw path Scenes reach 270 Mpx; a run that times out keeps the Scenes it finished.
+          timeout_seconds: 10800
         - task_key: monitor_drift
           depends_on:
             - task_key: batch_inference

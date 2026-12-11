@@ -24,7 +24,14 @@
       "name": "scenes",
       "displayName": "Drift per Scene",
       "queryLines": [
-        "SELECT scene_id, model_version, processing_chain_version, predicted_at, psi_vv, psi_vh,\n",
+        "SELECT scene_id,\n",
+        "  CASE\n",
+        "    WHEN processing_chain_version LIKE '%+shift%' THEN 'synthetic shift'\n",
+        "    WHEN regexp_extract(scene_id, '(S1[A-D])_IW_GRD', 1) <> '' THEN regexp_extract(scene_id, '(S1[A-D])_IW_GRD', 1)\n",
+        "    ELSE 'Sen1Floods11 Chip (S1A/S1B)'\n",
+        "  END AS platform",
+        ",\n",
+        "  model_version, processing_chain_version, predicted_at, psi_vv, psi_vh,\n",
         "  water_fraction, prediction_drift_warn, dataset_version\n",
         "FROM scene_drift ORDER BY predicted_at DESC\n"
       ]
@@ -38,6 +45,27 @@
         "SELECT last_predicted_at, 'VH' AS series, psi_vh AS psi FROM drift_windows\n",
         "UNION ALL\n",
         "SELECT last_predicted_at, 'warn threshold' AS series, psi_warn_threshold AS psi FROM drift_windows\n"
+      ]
+    },
+    {
+      "name": "platform_drift",
+      "displayName": "Input drift per Scene by platform (latest model version)",
+      "queryLines": [
+        "-- Platform from the Scene ID: Raw path Scenes carry the product ID (S1A/S1C_IW_GRD...).\n",
+        "WITH scenes AS (\n",
+        "  SELECT scene_id, model_version, psi_vv, psi_vh,\n",
+        "  CASE\n",
+        "    WHEN processing_chain_version LIKE '%+shift%' THEN 'synthetic shift'\n",
+        "    WHEN regexp_extract(scene_id, '(S1[A-D])_IW_GRD', 1) <> '' THEN regexp_extract(scene_id, '(S1[A-D])_IW_GRD', 1)\n",
+        "    ELSE 'Sen1Floods11 Chip (S1A/S1B)'\n",
+        "  END AS platform",
+        "\n",
+        "  FROM scene_drift WHERE psi_vv IS NOT NULL\n",
+        "    AND CAST(model_version AS INT) = (SELECT MAX(CAST(model_version AS INT)) FROM scene_drift)\n",
+        ")\n",
+        "SELECT platform, model_version, scene_id, 'VV' AS channel, psi_vv AS psi FROM scenes WHERE platform <> 'synthetic shift'\n",
+        "UNION ALL\n",
+        "SELECT platform, model_version, scene_id, 'VH' AS channel, psi_vh AS psi FROM scenes WHERE platform <> 'synthetic shift'\n"
       ]
     }
   ],
@@ -263,6 +291,71 @@
         },
         {
           "widget": {
+            "name": "platform_psi",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "platform_drift",
+                  "fields": [
+                    {
+                      "name": "platform",
+                      "expression": "`platform`"
+                    },
+                    {
+                      "name": "channel",
+                      "expression": "`channel`"
+                    },
+                    {
+                      "name": "avg(psi)",
+                      "expression": "AVG(`psi`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "platform",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Platform"
+                },
+                "y": {
+                  "fieldName": "avg(psi)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Mean PSI per Scene"
+                },
+                "color": {
+                  "fieldName": "channel",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Channel"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Sensor shift: mean per-Scene PSI by platform, latest model version (training is S1A/S1B)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 14,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
             "name": "scene_table",
             "queries": [
               {
@@ -273,6 +366,10 @@
                     {
                       "name": "scene_id",
                       "expression": "`scene_id`"
+                    },
+                    {
+                      "name": "platform",
+                      "expression": "`platform`"
                     },
                     {
                       "name": "model_version",
@@ -321,6 +418,10 @@
                     "displayName": "Scene"
                   },
                   {
+                    "fieldName": "platform",
+                    "displayName": "Platform"
+                  },
+                  {
                     "fieldName": "model_version",
                     "displayName": "Model version"
                   },
@@ -362,7 +463,7 @@
           },
           "position": {
             "x": 0,
-            "y": 14,
+            "y": 20,
             "width": 6,
             "height": 6
           }

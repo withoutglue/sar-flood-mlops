@@ -123,15 +123,15 @@ def chip_histograms(
 ) -> ChipHistograms | None:
     """The Chip's histograms as it is and shifted; None if it is not a valid Scene."""
     try:
-        db = read_scene(Path(chip.s1_path)).db
+        db = read_scene(Path(chip.s1_path)).read()  # a Chip: 512 × 512
     except SceneContractError as error:
         print(f"SKIPPED {error}")
         return None
-    histogram = scene_histogram(db, chip_path, reference)
+    histogram = scene_histogram([db], chip_path, reference)
     if histogram.counts.sum() == 0:
         print(f"SKIPPED {chip.chip_id}: no valid pixel")
         return None
-    shifted = scene_histogram(db + np.float32(offset_db), chip_path, reference)
+    shifted = scene_histogram([db + np.float32(offset_db)], chip_path, reference)
     return ChipHistograms(chip.chip_id, chip.split, chip.event, histogram, shifted)
 
 

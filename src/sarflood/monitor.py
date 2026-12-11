@@ -8,6 +8,7 @@ the Water mask, never Flood extent, so a change in the JRC layer cannot raise a 
 (ADR 0001).
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -219,14 +220,18 @@ def input_drift(reference: BackscatterHistogram, scene: BackscatterHistogram) ->
 
 
 def scene_histogram(
-    db: np.ndarray, chip_path: ChipPathConfig, reference: BackscatterHistogram
+    strips: Iterable[np.ndarray], chip_path: ChipPathConfig, reference: BackscatterHistogram
 ) -> BackscatterHistogram:
-    """The Scene's per-channel histogram after the Chip path, on the bins of the reference."""
-    image, valid = apply_chip_path(db, chip_path)
+    """The Scene's per-channel histogram after the Chip path, on the bins of the reference.
+
+    `strips` are (2, rows, cols) sigma0-dB pieces of one Scene, so a large Scene never has to
+    be in memory at once; a small Scene can be passed as one strip.
+    """
     histogram = BackscatterHistogram(
         bin_edges=reference.bin_edges.copy(), counts=np.zeros_like(reference.counts)
     )
-    histogram.add(image, valid)
+    for db in strips:
+        histogram.add(*apply_chip_path(db, chip_path))
     return histogram
 
 

@@ -15,11 +15,10 @@ import rasterio
 from sarflood.data.patch_tables import AppendOnlyTable
 from sarflood.models.pyfunc import NO_DATA, WATER
 from sarflood.preprocess.tiles import cut_tiles, stitch_tiles
-from sarflood.scene import Scene, scene_id
+from sarflood.scene import SCENE_SUFFIXES, Scene, scene_id
 
 TILE_SIZE = 256
 BATCH_SIZE = 16  # Tiles per model call; bounds memory on large Scenes
-SCENE_SUFFIXES = (".tif", ".tiff")
 WATER_MASK_DIR = "water_mask"
 
 Predictor = Callable[[np.ndarray], np.ndarray]  # (N, 2, T, T) float32 dB -> (N, T, T) uint8
@@ -76,12 +75,28 @@ def scenes_to_predict(landing_files: Iterable[Path], processed_scene_ids: set[st
 def predict_scene(
     predict: Predictor, scene: Scene, tile_size: int = TILE_SIZE, batch_size: int = BATCH_SIZE
 ) -> np.ndarray:
-    """The Scene's (rows, cols) uint8 Water mask: 1 water, 0 not water, 255 no data."""
-    tiles = cut_tiles(scene.db, tile_size)
+    """The Scene's (rows, cols) uint8 Water mask: 1 water, 0 not water, 255 no data.
+
+    The Scene is read one strip of Tiles at a time, so memory holds one strip of backscatter
+    and the uint8 mask, never the whole float32 Scene.
+    """
+    mask = np.empty(scene.shape, dtype=np.uint8)
+    for strip in scene.strips(rows=tile_size):
+        strip_rows = strip.db.shape[1]
+        mask[strip.first_row : strip.first_row + strip_rows] = _predict_strip(
+            predict, strip.db, tile_size, batch_size
+        )
+    return mask
+
+
+def _predict_strip(
+    predict: Predictor, db: np.ndarray, tile_size: int, batch_size: int
+) -> np.ndarray:
+    tiles = cut_tiles(db, tile_size)
     tile_masks = np.concatenate(
         [predict(tiles[start : start + batch_size]) for start in range(0, len(tiles), batch_size)]
     )
-    return stitch_tiles(tile_masks, scene.shape)
+    return stitch_tiles(tile_masks, db.shape[1:])
 
 
 def water_mask_path(predictions_root: Path, lineage: ChampionLineage, scene: str) -> Path:

@@ -14,7 +14,6 @@ Prints the Scene's size, processing chain version, runtime and peak memory.
 """
 
 import argparse
-import resource
 import sys
 import time
 from pathlib import Path
@@ -22,6 +21,7 @@ from pathlib import Path
 import yaml
 
 from sarflood.raw_path.chain import run_raw_path
+from sarflood.raw_path.entrypoint import find_safe_dir, peak_memory_gib
 from sarflood.raw_path.grid import BoundingBox, footprint_box
 
 PARITY_CONFIG = Path("configs/parity_products.yaml")
@@ -75,20 +75,6 @@ def parity_job(args: argparse.Namespace) -> tuple[Path, BoundingBox, Path]:
     safe_dir = find_safe_dir(args.grd_dir / PARITY_GROUP, product_id)
     box = footprint_box(chip["footprint_wkt"]).buffered(args.margin_deg)
     return safe_dir, box, args.out_dir / f"{args.chip}_{product_id}.tif"
-
-
-def find_safe_dir(root: Path, product_id: str) -> Path:
-    """The download names a SAFE folder by product ID plus a unique suffix."""
-    matches = sorted(root.glob(f"{product_id}*.SAFE"))
-    if len(matches) != 1:
-        raise SystemExit(f"expected one {product_id}*.SAFE in {root}, found {len(matches)}")
-    return matches[0]
-
-
-def peak_memory_gib() -> float:
-    """ru_maxrss is KiB on Linux and bytes on macOS."""
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return peak / (2**30 if sys.platform == "darwin" else 2**20)
 
 
 if __name__ == "__main__":

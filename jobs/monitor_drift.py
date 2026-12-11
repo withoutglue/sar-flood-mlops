@@ -39,6 +39,7 @@ from sarflood.scene import read_scene
 from sarflood.spark_schema import ddl_for
 from sarflood.storage import UcSchema
 
+HISTOGRAM_STRIP_ROWS = 1024  # bounds memory on large Raw path Scenes
 ModelVersion = tuple[str, str]  # (full UC model name, version)
 
 
@@ -80,7 +81,8 @@ def measure_new_scenes(tables: "DriftTables", config: MonitoringConfig) -> set[M
 def measure_scene(prediction: ScenePredictionRecord, config: MonitoringConfig) -> SceneDriftRecord:
     reference, chip_path = model_drift_inputs(prediction.model_name, prediction.model_version)
     scene = read_scene(Path(prediction.scene_path))
-    histogram = scene_histogram(scene.db, chip_path, reference)
+    strips = (strip.db for strip in scene.strips(rows=HISTOGRAM_STRIP_ROWS))
+    histogram = scene_histogram(strips, chip_path, reference)
     return drift_record(
         prediction, SceneInputDrift(histogram, input_drift(reference, histogram)), config
     )
