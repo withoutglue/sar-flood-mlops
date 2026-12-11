@@ -19,7 +19,6 @@ from dataclasses import asdict
 from pathlib import Path
 
 import mlflow
-from mlflow import MlflowClient
 from pyspark.sql import SparkSession
 
 from sarflood.infer import (
@@ -32,11 +31,10 @@ from sarflood.infer import (
     water_mask_path,
     write_water_mask,
 )
+from sarflood.registry import CHAMPION, champion_lineage
 from sarflood.scene import SceneContractError, read_scene
 from sarflood.spark_schema import ddl_for
 from sarflood.storage import UcSchema, Volume
-
-CHAMPION = "champion"
 
 
 def main() -> None:
@@ -83,16 +81,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("schema")
     parser.add_argument("model_name", help="UC model name inside CATALOG.SCHEMA")
     return parser.parse_args()
-
-
-def champion_lineage(model_name: str) -> ChampionLineage:
-    """The version @champion points to now, and the Dataset version its run was trained on."""
-    client = MlflowClient()
-    version = client.get_model_version_by_alias(model_name, CHAMPION)
-    tags = client.get_run(version.run_id).data.tags
-    if "dataset_version" not in tags:
-        raise RuntimeError(f"{model_name} v{version.version}: run has no dataset_version tag")
-    return ChampionLineage(model_name, str(version.version), tags["dataset_version"])
 
 
 class PredictionsTable:

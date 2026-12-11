@@ -216,6 +216,24 @@ resources:
               - rasterio==1.4.4
               - mlflow-skinny==3.18.0
               - pyyaml==6.0.4
+    calibrate_psi:
+      name: sarflood-calibrate-psi
+      tasks:
+        - task_key: calibrate_psi
+          spark_python_task:
+            python_file: ./jobs/calibrate_psi.py
+            parameters: ["${var.catalog}", "${var.schema}", "water_mask"]
+          environment_key: sarflood_mlflow
+          timeout_seconds: 3600
+      environments:
+        - environment_key: sarflood_mlflow
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+              # Keep in step with batch_inference: loads the Champion's Chip path.
+              - rasterio==1.4.4
+              - mlflow-skinny==3.18.0
 
   dashboards:
     drift:

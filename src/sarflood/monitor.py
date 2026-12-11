@@ -143,3 +143,35 @@ def psi(reference_counts: np.ndarray, scene_counts: np.ndarray) -> float:
 
 def _shares(counts: np.ndarray) -> np.ndarray:
     return np.maximum(counts / counts.sum(), PSI_EPSILON)
+
+
+@dataclass(frozen=True)
+class PsiCalibration:
+    """A PSI warn threshold set from held-out Chips, and how it would have behaved."""
+
+    threshold: float
+    false_warn_rate: float  # share of held-out Chips above the threshold
+    detection_rate: float  # share of the same Chips, shifted on purpose, above the threshold
+
+
+def calibrate_psi_threshold(
+    held_out_psi: list[float], shifted_psi: list[float], quantile: float
+) -> PsiCalibration:
+    """The threshold below which `quantile` of held-out Chips fall.
+
+    Each value is a Chip's highest PSI over its channels, as `input_drift_warn` uses it.
+    Held-out Chips come from the training data source but not the training Patches, so
+    their spread is what PSI looks like without drift.
+    """
+    if not held_out_psi:
+        raise ValueError("no held-out Chip PSI values to calibrate on")
+    threshold = float(np.quantile(held_out_psi, quantile, method="inverted_cdf"))
+    return PsiCalibration(
+        threshold=threshold,
+        false_warn_rate=_share_above(held_out_psi, threshold),
+        detection_rate=_share_above(shifted_psi, threshold),
+    )
+
+
+def _share_above(values: list[float], threshold: float) -> float:
+    return float(np.mean(np.asarray(values) > threshold)) if values else 0.0

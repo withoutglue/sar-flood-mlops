@@ -15,11 +15,8 @@ from functools import cache
 from pathlib import Path
 
 import mlflow
-from mlflow import MlflowClient
 from pyspark.sql import SparkSession
 
-from sarflood.drift_reference import ARTIFACT_NAME as DRIFT_REFERENCE_ARTIFACT
-from sarflood.drift_reference import BackscatterHistogram
 from sarflood.infer import SCENE_PREDICTIONS, ScenePredictionRecord
 from sarflood.monitor import (
     SCENE_DRIFT,
@@ -30,7 +27,7 @@ from sarflood.monitor import (
     load_monitoring_config,
     scene_histogram,
 )
-from sarflood.preprocess.chips import ChipPathConfig
+from sarflood.registry import drift_inputs
 from sarflood.scene import read_scene
 from sarflood.spark_schema import ddl_for
 from sarflood.storage import UcSchema
@@ -72,15 +69,7 @@ def measure(prediction: ScenePredictionRecord, config: MonitoringConfig) -> Scen
     return drift_record(prediction, input_drift(reference, histogram), config)
 
 
-@cache
-def model_drift_inputs(
-    model_name: str, version: str
-) -> tuple[BackscatterHistogram, ChipPathConfig]:
-    """The Drift reference and the Chip path of one registered model version."""
-    run_id = MlflowClient().get_model_version(model_name, version).run_id
-    reference = mlflow.artifacts.load_dict(f"runs:/{run_id}/{DRIFT_REFERENCE_ARTIFACT}")
-    model = mlflow.pyfunc.load_model(f"models:/{model_name}/{version}")
-    return BackscatterHistogram.from_dict(reference), model.unwrap_python_model().chip_path
+model_drift_inputs = cache(drift_inputs)  # one load per model version, not per Scene
 
 
 class DriftTables:

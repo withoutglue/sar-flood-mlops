@@ -11,6 +11,7 @@ from sarflood.drift_reference import BackscatterHistogram
 from sarflood.infer import ScenePredictionRecord
 from sarflood.monitor import (
     MonitoringConfig,
+    calibrate_psi_threshold,
     drift_record,
     input_drift,
     load_monitoring_config,
@@ -188,3 +189,24 @@ class TestMonitoringConfig:
     def test_rejects_thresholds_that_cannot_work(self, psi_warn_threshold, water_min, water_max):
         with pytest.raises(ValueError):
             MonitoringConfig(psi_warn_threshold, water_min, water_max)
+
+
+class TestCalibratePsiThreshold:
+    HELD_OUT = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+
+    def test_threshold_is_the_quantile_of_held_out_chip_psi(self):
+        calibration = calibrate_psi_threshold(self.HELD_OUT, [2.0] * 10, quantile=0.9)
+        assert calibration.threshold == 0.9
+
+    def test_held_out_chips_above_the_threshold_are_the_false_warn_rate(self):
+        calibration = calibrate_psi_threshold(self.HELD_OUT, [2.0] * 10, quantile=0.9)
+        assert calibration.false_warn_rate == 0.1
+
+    def test_shifted_chips_above_the_threshold_are_the_detection_rate(self):
+        shifted = [0.5, 0.95, 1.5, 2.0]
+        calibration = calibrate_psi_threshold(self.HELD_OUT, shifted, quantile=0.9)
+        assert calibration.detection_rate == 0.75
+
+    def test_rejects_an_empty_held_out_set(self):
+        with pytest.raises(ValueError, match="held-out"):
+            calibrate_psi_threshold([], [1.0], quantile=0.95)
