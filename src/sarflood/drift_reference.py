@@ -11,6 +11,7 @@ import numpy as np
 from sarflood.preprocess.chips import CHANNELS, LABEL_NO_DATA
 
 DEFAULT_BINS = 100
+ARTIFACT_NAME = "drift_reference.json"  # in the MLflow run of every logged model
 
 
 @dataclass

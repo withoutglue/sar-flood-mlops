@@ -1,0 +1,304 @@
+{
+  "datasets": [
+    {
+      "name": "input_drift",
+      "displayName": "Input drift (PSI per channel)",
+      "queryLines": [
+        "SELECT scene_id, predicted_at, 'VV' AS series, psi_vv AS psi FROM scene_drift\n",
+        "UNION ALL\n",
+        "SELECT scene_id, predicted_at, 'VH' AS series, psi_vh AS psi FROM scene_drift\n",
+        "UNION ALL\n",
+        "SELECT scene_id, predicted_at, 'warn threshold' AS series, psi_warn_threshold AS psi FROM scene_drift\n"
+      ]
+    },
+    {
+      "name": "prediction_drift",
+      "displayName": "Prediction drift (water fraction)",
+      "queryLines": [
+        "SELECT scene_id, predicted_at, 'water fraction' AS series, water_fraction AS fraction FROM scene_drift\n",
+        "UNION ALL\n",
+        "SELECT scene_id, predicted_at, 'warn min' AS series, water_fraction_min AS fraction FROM scene_drift\n",
+        "UNION ALL\n",
+        "SELECT scene_id, predicted_at, 'warn max' AS series, water_fraction_max AS fraction FROM scene_drift\n"
+      ]
+    },
+    {
+      "name": "scenes",
+      "displayName": "Drift per Scene",
+      "queryLines": [
+        "SELECT * FROM scene_drift ORDER BY predicted_at DESC\n"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "drift",
+      "displayName": "Drift per Scene",
+      "layout": [
+        {
+          "widget": {
+            "name": "title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Drift per Scene\n",
+                "Input drift: PSI of each Scene's Chip-path backscatter against the Champion's Drift reference. ",
+                "Prediction drift: water fraction of the Water mask (not Flood extent, ADR 0001). ",
+                "Thresholds come from `configs/monitoring.yaml` and are stored on each row."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "psi",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "input_drift",
+                  "fields": [
+                    {
+                      "name": "predicted_at",
+                      "expression": "`predicted_at`"
+                    },
+                    {
+                      "name": "psi",
+                      "expression": "`psi`"
+                    },
+                    {
+                      "name": "series",
+                      "expression": "`series`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "predicted_at",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Scene predicted at"
+                },
+                "y": {
+                  "fieldName": "psi",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "PSI"
+                },
+                "color": {
+                  "fieldName": "series",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Series"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Input drift: PSI per channel"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "water_fraction",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "prediction_drift",
+                  "fields": [
+                    {
+                      "name": "predicted_at",
+                      "expression": "`predicted_at`"
+                    },
+                    {
+                      "name": "fraction",
+                      "expression": "`fraction`"
+                    },
+                    {
+                      "name": "series",
+                      "expression": "`series`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "predicted_at",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Scene predicted at"
+                },
+                "y": {
+                  "fieldName": "fraction",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Water fraction"
+                },
+                "color": {
+                  "fieldName": "series",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Series"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Prediction drift: water fraction"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "scene_table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "scenes",
+                  "fields": [
+                    {
+                      "name": "scene_id",
+                      "expression": "`scene_id`"
+                    },
+                    {
+                      "name": "model_version",
+                      "expression": "`model_version`"
+                    },
+                    {
+                      "name": "processing_chain_version",
+                      "expression": "`processing_chain_version`"
+                    },
+                    {
+                      "name": "predicted_at",
+                      "expression": "`predicted_at`"
+                    },
+                    {
+                      "name": "psi_vv",
+                      "expression": "`psi_vv`"
+                    },
+                    {
+                      "name": "psi_vh",
+                      "expression": "`psi_vh`"
+                    },
+                    {
+                      "name": "input_drift_warn",
+                      "expression": "`input_drift_warn`"
+                    },
+                    {
+                      "name": "water_fraction",
+                      "expression": "`water_fraction`"
+                    },
+                    {
+                      "name": "prediction_drift_warn",
+                      "expression": "`prediction_drift_warn`"
+                    },
+                    {
+                      "name": "dataset_version",
+                      "expression": "`dataset_version`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "scene_id",
+                    "displayName": "Scene"
+                  },
+                  {
+                    "fieldName": "model_version",
+                    "displayName": "Model version"
+                  },
+                  {
+                    "fieldName": "processing_chain_version",
+                    "displayName": "Processing chain"
+                  },
+                  {
+                    "fieldName": "predicted_at",
+                    "displayName": "Predicted at"
+                  },
+                  {
+                    "fieldName": "psi_vv",
+                    "displayName": "PSI VV"
+                  },
+                  {
+                    "fieldName": "psi_vh",
+                    "displayName": "PSI VH"
+                  },
+                  {
+                    "fieldName": "input_drift_warn",
+                    "displayName": "Input drift warn"
+                  },
+                  {
+                    "fieldName": "water_fraction",
+                    "displayName": "Water fraction"
+                  },
+                  {
+                    "fieldName": "prediction_drift_warn",
+                    "displayName": "Prediction drift warn"
+                  },
+                  {
+                    "fieldName": "dataset_version",
+                    "displayName": "Dataset version"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Drift per Scene"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 6,
+            "height": 6
+          }
+        }
+      ]
+    }
+  ]
+}

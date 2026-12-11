@@ -1,0 +1,14 @@
+# Drift monitoring thresholds. Every scene_drift row records the values it was checked
+# against, so changing them here never rewrites the meaning of old rows.
+
+input_drift:
+  # PSI of a Scene's Chip-path histogram against the Champion's Drift reference, per channel.
+  # Common rule of thumb: < 0.1 stable, 0.1-0.2 moderate, > 0.2 significant shift.
+  psi_warn_threshold: 0.2
+
+prediction_drift:
+  # Water fraction of the Water mask (never Flood extent, ADR 0001), as a share of the
+  # Scene's valid pixels. Outside these bounds = warn. Wide on purpose: flood Scenes have
+  # much water, and full GRD Scenes far less than the flood-selected Chips.
+  water_fraction_min: 0.001
+  water_fraction_max: 0.5

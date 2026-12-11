@@ -12,6 +12,10 @@ variables:
     default: workspace
   schema:
     default: sarflood_dev
+  warehouse_id:
+    description: SQL warehouse for the drift dashboard and alert
+    lookup:
+      warehouse: Serverless Starter Warehouse
 
 resources:
   jobs:
@@ -189,6 +193,19 @@ resources:
             parameters: ["${var.catalog}", "${var.schema}", "water_mask"]
           environment_key: sarflood_mlflow
           timeout_seconds: 3600
+        - task_key: monitor_drift
+          depends_on:
+            - task_key: batch_inference
+          # Also after a run that rejected a file: the Scenes it did predict still get measured.
+          run_if: ALL_DONE
+          spark_python_task:
+            python_file: ./jobs/monitor_drift.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "${workspace.file_path}/configs/monitoring.yaml"
+          environment_key: sarflood_mlflow
+          timeout_seconds: 1800
       environments:
         - environment_key: sarflood_mlflow
           spec:
@@ -198,6 +215,43 @@ resources:
               # Keep in step with train_baseline: the Champion was logged with these.
               - rasterio==1.4.4
               - mlflow-skinny==3.18.0
+              - pyyaml==6.0.4
+
+  dashboards:
+    drift:
+      display_name: sarflood drift per Scene
+      file_path: ./dashboards/drift.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+      # Unqualified table names in the dashboard's queries resolve to this target's schema.
+      dataset_catalog: ${var.catalog}
+      dataset_schema: ${var.schema}
+
+  alerts:
+    drift_breach:
+      display_name: sarflood drift breach
+      warehouse_id: ${var.warehouse_id}
+      # Scenes measured in the last day with a warn flag. Evaluated daily after the 06:00
+      # batch inference run, so each breach is reported once and the alert returns to OK.
+      query_text: |
+        SELECT count(*) AS breaches
+        FROM ${var.catalog}.${var.schema}.scene_drift
+        WHERE (input_drift_warn OR prediction_drift_warn)
+          AND measured_at >= current_timestamp() - INTERVAL 1 DAY
+      evaluation:
+        source:
+          name: breaches
+        comparison_operator: GREATER_THAN
+        threshold:
+          value:
+            double_value: 0
+        empty_result_state: OK
+        notification:
+          notify_on_ok: true
+          subscriptions:
+            - user_email: ${workspace.current_user.userName}
+      schedule:
+        quartz_cron_schedule: "0 0 7 * * ?"
+        timezone_id: UTC
 
 targets:
   dev:

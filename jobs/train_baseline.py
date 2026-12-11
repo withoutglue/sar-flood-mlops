@@ -23,6 +23,7 @@ from pyspark.sql import Row, SparkSession
 from sarflood.data.dataset_version import load_chip_path_config
 from sarflood.data.patch_tables import DATASET_VERSIONS, PATCHES
 from sarflood.data.splits import PatchSplit
+from sarflood.drift_reference import ARTIFACT_NAME as DRIFT_REFERENCE_ARTIFACT
 from sarflood.drift_reference import BackscatterHistogram, valid_patch_pixels
 from sarflood.evaluate import ChipScore, PatchPrediction, score_chips, split_metrics
 from sarflood.models.baseline import OtsuBaseline
@@ -147,7 +148,7 @@ def log_run(run: BaselineRun, model_name: str) -> str:
     with mlflow.start_run(run_name=f"baseline-otsu-{run.version.name}"):
         log_dataset(run.version, run.patches)
         mlflow.log_params({"model_type": "otsu_vh", "vh_threshold": run.baseline.vh_threshold})
-        mlflow.log_dict(run.drift_reference.to_dict(), "drift_reference.json")
+        mlflow.log_dict(run.drift_reference.to_dict(), DRIFT_REFERENCE_ARTIFACT)
         log_scores(score_chips(predict_patches(run.baseline, run.patches)))
         model_info = mlflow.pyfunc.log_model(
             name="model",
