@@ -8,7 +8,12 @@ Bolivia set, Label stream) goes through the same steps as a Scene in `monitor_dr
 as it is and once with `offset_db` added. For each window size N, random Drift windows of N
 Chips are pooled and compared with the Drift reference (ADR 0002). The threshold is the
 `quantile` of the unshifted windows; the detection rate is the share of the same windows,
-shifted, above it. Read-only: prints the result, writes nothing.
+shifted, above it.
+
+Windows are sampled twice: mixed across Events, and from a single Event, as when one
+Activation's Products are predicted one after another. Single-Event windows show the false
+warn rate the mixed threshold would have in that case, and their own threshold.
+Read-only: prints the result, writes nothing.
 """
 
 import argparse
@@ -27,6 +32,7 @@ from sarflood.monitor import (
     calibrate_psi_threshold,
     pooled_psi,
     sample_drift_windows,
+    sample_event_windows,
     scene_histogram,
 )
 from sarflood.preprocess.chips import ChipPathConfig
@@ -42,6 +48,7 @@ SEED = 0
 class ChipHistograms:
     chip_id: str
     split: str
+    event: str
     histogram: BackscatterHistogram
     shifted: BackscatterHistogram
 
@@ -68,12 +75,21 @@ def main() -> None:
     if not measured:
         raise RuntimeError("no held-out Chip could be measured; see the SKIPPED lines above")
     report_per_split(reference, measured)
+    events = [chip.event for chip in measured]
     for window_size in args.window_sizes:
-        calibration = calibrate_window(reference, measured, window_size, args)
+        mixed_windows = sample_drift_windows(len(measured), window_size, args.windows, SEED)
+        mixed = calibrate_windows(reference, measured, mixed_windows, args.quantile)
+        print(f"N={window_size:>3} mixed:        {describe(mixed)}")
+        try:
+            event_windows = sample_event_windows(events, window_size, args.windows, SEED)
+        except ValueError as error:
+            print(f"N={window_size:>3} single-Event: {error}")
+            continue
+        single = calibrate_windows(reference, measured, event_windows, args.quantile)
+        at_mixed = share_above(window_psi(reference, measured, event_windows), mixed.threshold)
         print(
-            f"N={window_size:>3}: threshold {calibration.threshold:.3f}, "
-            f"false warn {calibration.false_warn_rate:.1%}, "
-            f"detection {calibration.detection_rate:.1%}"
+            f"N={window_size:>3} single-Event: {describe(single)}, "
+            f"false warn at the mixed threshold {at_mixed:.1%}"
         )
 
 
@@ -94,7 +110,7 @@ def held_out_chips(spark: SparkSession, uc_schema: UcSchema, dataset_version: st
     patches = uc_schema.table_full_name(PATCHES.name)
     chips = uc_schema.table_full_name(CHIPS_TABLE)
     query = (
-        f"SELECT DISTINCT p.chip_id, p.split, c.s1_path FROM {patches} p "
+        f"SELECT DISTINCT p.chip_id, p.split, p.event, c.s1_path FROM {patches} p "
         f"JOIN {chips} c USING (chip_id) "
         "WHERE p.dataset_version = :dataset_version AND p.split != :train ORDER BY p.chip_id"
     )
@@ -116,7 +132,7 @@ def chip_histograms(
         print(f"SKIPPED {chip.chip_id}: no valid pixel")
         return None
     shifted = scene_histogram(db + np.float32(offset_db), chip_path, reference)
-    return ChipHistograms(chip.chip_id, chip.split, histogram, shifted)
+    return ChipHistograms(chip.chip_id, chip.split, chip.event, histogram, shifted)
 
 
 def report_per_split(reference: BackscatterHistogram, measured: list[ChipHistograms]) -> None:
@@ -125,17 +141,40 @@ def report_per_split(reference: BackscatterHistogram, measured: list[ChipHistogr
         print(f"  {split}: {len(psi)} Chips, median single-Chip PSI {np.median(psi):.3f}")
 
 
-def calibrate_window(
+def calibrate_windows(
     reference: BackscatterHistogram,
     measured: list[ChipHistograms],
-    window_size: int,
-    args: argparse.Namespace,
+    windows: list[list[int]],
+    quantile: float,
 ) -> PsiCalibration:
-    """Threshold and rates for Drift windows of `window_size` Chips, shifted and not."""
-    windows = sample_drift_windows(len(measured), window_size, args.windows, SEED)
-    held_out = [pooled_psi(reference, [measured[i].histogram for i in w]) for w in windows]
-    shifted = [pooled_psi(reference, [measured[i].shifted for i in w]) for w in windows]
-    return calibrate_psi_threshold(held_out, shifted, args.quantile)
+    """Threshold and rates for these Drift windows of Chips, shifted and not."""
+    held_out = window_psi(reference, measured, windows)
+    shifted = window_psi(reference, measured, windows, shifted=True)
+    return calibrate_psi_threshold(held_out, shifted, quantile)
+
+
+def window_psi(
+    reference: BackscatterHistogram,
+    measured: list[ChipHistograms],
+    windows: list[list[int]],
+    shifted: bool = False,
+) -> list[float]:
+    def histogram(chip: ChipHistograms) -> BackscatterHistogram:
+        return chip.shifted if shifted else chip.histogram
+
+    return [pooled_psi(reference, [histogram(measured[i]) for i in w]) for w in windows]
+
+
+def share_above(values: list[float], threshold: float) -> float:
+    return float(np.mean(np.asarray(values) > threshold))
+
+
+def describe(calibration: PsiCalibration) -> str:
+    return (
+        f"threshold {calibration.threshold:.3f}, "
+        f"false warn {calibration.false_warn_rate:.1%}, "
+        f"detection {calibration.detection_rate:.1%}"
+    )
 
 
 if __name__ == "__main__":

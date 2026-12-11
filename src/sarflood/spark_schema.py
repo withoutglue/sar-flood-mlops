@@ -16,6 +16,7 @@ SPARK_TYPES = {
     datetime: "TIMESTAMP",
     float: "DOUBLE",
     list[str]: "ARRAY<STRING>",
+    list[int]: "ARRAY<BIGINT>",
 }
 
 

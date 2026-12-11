@@ -11,13 +11,16 @@ from sarflood.drift_reference import BackscatterHistogram
 from sarflood.infer import ScenePredictionRecord
 from sarflood.monitor import (
     MonitoringConfig,
+    SceneInputDrift,
     calibrate_psi_threshold,
     drift_record,
+    drift_window_record,
     input_drift,
     load_monitoring_config,
     pooled_psi,
     psi,
     sample_drift_windows,
+    sample_event_windows,
     scene_histogram,
 )
 from sarflood.preprocess.chips import ChipPathConfig
@@ -95,8 +98,15 @@ class TestInputDrift:
             input_drift(histogram(0.5, 0.5), BackscatterHistogram.empty(n_bins=10))
 
 
+def two_bin_histogram(vv: list[int], vh: list[int]) -> BackscatterHistogram:
+    return BackscatterHistogram(bin_edges=np.array([0.0, 0.5, 1.0]), counts=np.array([vv, vh]))
+
+
 CONFIG = MonitoringConfig(
-    psi_warn_threshold=PSI_WARN, water_fraction_min=0.001, water_fraction_max=0.5
+    drift_window_size=2,
+    psi_warn_threshold=PSI_WARN,
+    water_fraction_min=0.001,
+    water_fraction_max=0.5,
 )
 PREDICTION = ScenePredictionRecord(
     scene_id="Bolivia_103757_S1Hand",
@@ -112,11 +122,14 @@ PREDICTION = ScenePredictionRecord(
     processing_chain_version="sen1floods11-gee",
     predicted_at=datetime(2026, 12, 10, 6, 0, tzinfo=UTC),
 )
+SCENE = SceneInputDrift(
+    histogram=two_bin_histogram([7, 3], [1, 9]), channel_psi={"vv": 0.01, "vh": 0.02}
+)
 
 
 class TestDriftRecord:
     def test_carries_the_lineage_of_the_scene_prediction(self):
-        record = drift_record(PREDICTION, {"vv": 0.01, "vh": 0.02}, CONFIG)
+        record = drift_record(PREDICTION, SCENE, CONFIG)
         assert (
             record.scene_id,
             record.model_name,
@@ -133,64 +146,131 @@ class TestDriftRecord:
             datetime(2026, 12, 10, 6, 0, tzinfo=UTC),
         )
 
-    def test_no_warning_below_the_thresholds(self):
-        record = drift_record(PREDICTION, {"vv": 0.01, "vh": 0.2}, CONFIG)
-        assert (record.psi_vv, record.psi_vh) == (0.01, 0.2)
-        assert not record.input_drift_warn and not record.prediction_drift_warn
+    def test_keeps_the_psi_and_histogram_of_the_scene(self):
+        record = drift_record(PREDICTION, SCENE, CONFIG)
+        assert (record.psi_vv, record.psi_vh) == (0.01, 0.02)
+        assert (record.counts_vv, record.counts_vh) == ([7, 3], [1, 9])
 
-    def test_psi_above_the_threshold_in_one_channel_warns(self):
-        record = drift_record(PREDICTION, {"vv": 0.01, "vh": 0.21}, CONFIG)
-        assert record.input_drift_warn
+    def test_water_fraction_inside_the_bounds_does_not_warn(self):
+        assert not drift_record(PREDICTION, SCENE, CONFIG).prediction_drift_warn
 
     @pytest.mark.parametrize("water_fraction", [0.0005, 0.6])
     def test_water_fraction_outside_the_bounds_warns(self, water_fraction):
         prediction = replace(PREDICTION, water_fraction=water_fraction)
-        record = drift_record(prediction, {"vv": 0.0, "vh": 0.0}, CONFIG)
+        record = drift_record(prediction, SCENE, CONFIG)
         assert record.water_fraction == water_fraction and record.prediction_drift_warn
 
-    def test_records_the_thresholds_it_was_checked_against(self):
-        record = drift_record(PREDICTION, {"vv": 0.0, "vh": 0.0}, CONFIG)
-        assert (
-            record.psi_warn_threshold,
-            record.water_fraction_min,
-            record.water_fraction_max,
-        ) == (
-            0.2,
-            0.001,
-            0.5,
-        )
+    def test_records_the_bounds_it_was_checked_against(self):
+        record = drift_record(PREDICTION, SCENE, CONFIG)
+        assert (record.water_fraction_min, record.water_fraction_max) == (0.001, 0.5)
 
     def test_a_scene_without_valid_pixels_has_no_drift_values_and_no_warning(self):
         prediction = replace(PREDICTION, water_fraction=None)
-        record = drift_record(prediction, None, CONFIG)
+        empty = SceneInputDrift(histogram=two_bin_histogram([0, 0], [0, 0]), channel_psi=None)
+        record = drift_record(prediction, empty, CONFIG)
         assert (record.psi_vv, record.psi_vh, record.water_fraction) == (None, None, None)
-        assert not record.input_drift_warn and not record.prediction_drift_warn
+        assert not record.prediction_drift_warn
+
+
+def scene_row(scene_id: str, vv: list[int], vh: list[int], hour: int, **lineage):
+    prediction = replace(
+        PREDICTION,
+        scene_id=scene_id,
+        predicted_at=datetime(2026, 12, 11, hour, tzinfo=UTC),
+        **lineage,
+    )
+    return drift_record(prediction, SceneInputDrift(two_bin_histogram(vv, vh), None), CONFIG)
+
+
+class TestDriftWindowRecord:
+    REFERENCE = two_bin_histogram([10, 10], [10, 10])
+
+    def test_scenes_that_differ_in_opposite_ways_pool_to_no_warning(self):
+        window = [scene_row("dark", [10, 0], [10, 0], 1), scene_row("bright", [0, 10], [0, 10], 2)]
+        record = drift_window_record(self.REFERENCE, window, CONFIG)
+        assert (record.psi_vv, record.psi_vh) == (0.0, 0.0) and not record.input_drift_warn
+
+    def test_a_window_shifted_the_same_way_warns(self):
+        window = [scene_row("a", [10, 0], [9, 1], 1), scene_row("b", [9, 1], [10, 0], 2)]
+        record = drift_window_record(self.REFERENCE, window, CONFIG)
+        assert record.psi_vv > PSI_WARN and record.input_drift_warn
+
+    def test_records_the_window_and_its_lineage(self):
+        window = [
+            scene_row("later", [5, 5], [5, 5], 9, processing_chain_version="raw-0.1"),
+            scene_row("earlier", [5, 5], [5, 5], 3),
+        ]
+        record = drift_window_record(self.REFERENCE, window, CONFIG)
+        assert (
+            record.scene_ids,
+            record.processing_chain_versions,
+            record.first_predicted_at,
+            record.last_predicted_at,
+            record.model_name,
+            record.model_version,
+            record.dataset_version,
+            record.window_size,
+            record.psi_warn_threshold,
+        ) == (
+            ["earlier", "later"],
+            ["raw-0.1", "sen1floods11-gee"],
+            datetime(2026, 12, 11, 3, tzinfo=UTC),
+            datetime(2026, 12, 11, 9, tzinfo=UTC),
+            "workspace.sarflood_dev.water_mask",
+            "1",
+            "a431b72e",
+            2,
+            PSI_WARN,
+        )
+
+    def test_rejects_a_window_of_the_wrong_size(self):
+        with pytest.raises(ValueError, match="2 Scenes"):
+            drift_window_record(self.REFERENCE, [scene_row("a", [5, 5], [5, 5], 1)], CONFIG)
+
+    def test_rejects_scenes_from_different_model_versions(self):
+        window = [
+            scene_row("a", [5, 5], [5, 5], 1),
+            scene_row("b", [5, 5], [5, 5], 2, model_version="2"),
+        ]
+        with pytest.raises(ValueError, match="model version"):
+            drift_window_record(self.REFERENCE, window, CONFIG)
 
 
 REPO_CONFIG = Path(__file__).parents[1] / "configs" / "monitoring.yaml"
 
 
 class TestMonitoringConfig:
-    def test_repo_config_warns_above_psi_0_2(self):
-        assert load_monitoring_config(REPO_CONFIG).psi_warn_threshold == 0.2
+    def test_repo_config_uses_a_drift_window(self):
+        assert load_monitoring_config(REPO_CONFIG).drift_window_size > 1
 
-    def test_loads_water_fraction_bounds(self, tmp_path):
+    def test_loads_every_threshold(self, tmp_path):
         path = tmp_path / "monitoring.yaml"
         path.write_text(
-            "input_drift:\n  psi_warn_threshold: 0.3\n"
+            "input_drift:\n  drift_window_size: 5\n  psi_warn_threshold: 0.3\n"
             "prediction_drift:\n  water_fraction_min: 0.01\n  water_fraction_max: 0.4\n"
         )
         assert load_monitoring_config(path) == MonitoringConfig(
-            psi_warn_threshold=0.3, water_fraction_min=0.01, water_fraction_max=0.4
+            drift_window_size=5,
+            psi_warn_threshold=0.3,
+            water_fraction_min=0.01,
+            water_fraction_max=0.4,
         )
 
     @pytest.mark.parametrize(
-        "psi_warn_threshold, water_min, water_max",
-        [(0.0, 0.0, 0.5), (0.2, 0.5, 0.5), (0.2, -0.1, 0.5), (0.2, 0.0, 1.1)],
+        "window_size, psi_warn_threshold, water_min, water_max",
+        [
+            (5, 0.0, 0.0, 0.5),
+            (5, 0.2, 0.5, 0.5),
+            (5, 0.2, -0.1, 0.5),
+            (5, 0.2, 0.0, 1.1),
+            (0, 0.2, 0.0, 0.5),
+        ],
     )
-    def test_rejects_thresholds_that_cannot_work(self, psi_warn_threshold, water_min, water_max):
+    def test_rejects_thresholds_that_cannot_work(
+        self, window_size, psi_warn_threshold, water_min, water_max
+    ):
         with pytest.raises(ValueError):
-            MonitoringConfig(psi_warn_threshold, water_min, water_max)
+            MonitoringConfig(window_size, psi_warn_threshold, water_min, water_max)
 
 
 class TestCalibratePsiThreshold:
@@ -212,10 +292,6 @@ class TestCalibratePsiThreshold:
     def test_rejects_an_empty_held_out_set(self):
         with pytest.raises(ValueError, match="held-out"):
             calibrate_psi_threshold([], [1.0], quantile=0.95)
-
-
-def two_bin_histogram(vv: list[int], vh: list[int]) -> BackscatterHistogram:
-    return BackscatterHistogram(bin_edges=np.array([0.0, 0.5, 1.0]), counts=np.array([vv, vh]))
 
 
 class TestPooledPsi:
@@ -246,3 +322,25 @@ class TestSampleDriftWindows:
     def test_rejects_a_window_larger_than_the_scenes(self):
         with pytest.raises(ValueError, match="window"):
             sample_drift_windows(n_scenes=3, window_size=5, n_windows=1, seed=0)
+
+
+class TestSampleEventWindows:
+    EVENTS = ["Ghana"] * 6 + ["Spain"] * 4 + ["Bolivia"] * 2
+
+    def test_every_window_holds_distinct_scenes_of_one_event(self):
+        windows = sample_event_windows(self.EVENTS, window_size=3, n_windows=100, seed=0)
+        assert len(windows) == 100
+        for window in windows:
+            assert len(set(window)) == 3 and len({self.EVENTS[i] for i in window}) == 1
+
+    def test_only_events_with_enough_scenes_are_sampled(self):
+        windows = sample_event_windows(self.EVENTS, window_size=5, n_windows=50, seed=0)
+        assert {self.EVENTS[i] for window in windows for i in window} == {"Ghana"}
+
+    def test_every_eligible_event_is_sampled(self):
+        windows = sample_event_windows(self.EVENTS, window_size=3, n_windows=200, seed=0)
+        assert {self.EVENTS[window[0]] for window in windows} == {"Ghana", "Spain"}
+
+    def test_rejects_a_window_larger_than_every_event(self):
+        with pytest.raises(ValueError, match="Event"):
+            sample_event_windows(self.EVENTS, window_size=7, n_windows=1, seed=0)

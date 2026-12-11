@@ -248,13 +248,16 @@ resources:
     drift_breach:
       display_name: sarflood drift breach
       warehouse_id: ${var.warehouse_id}
-      # Scenes measured in the last day with a warn flag. Evaluated daily after the 06:00
-      # batch inference run, so each breach is reported once and the alert returns to OK.
+      # Breaches measured in the last day: Drift windows over the PSI threshold (ADR 0002) and
+      # Scenes with a water fraction out of bounds. Evaluated daily after the 06:00 batch
+      # inference run, so each breach is reported once and the alert returns to OK.
       query_text: |
-        SELECT count(*) AS breaches
-        FROM ${var.catalog}.${var.schema}.scene_drift
-        WHERE (input_drift_warn OR prediction_drift_warn)
-          AND measured_at >= current_timestamp() - INTERVAL 1 DAY
+        SELECT
+          (SELECT count(*) FROM ${var.catalog}.${var.schema}.drift_windows
+            WHERE input_drift_warn AND measured_at >= current_timestamp() - INTERVAL 1 DAY)
+          + (SELECT count(*) FROM ${var.catalog}.${var.schema}.scene_drift
+            WHERE prediction_drift_warn AND measured_at >= current_timestamp() - INTERVAL 1 DAY)
+          AS breaches
       evaluation:
         source:
           name: breaches

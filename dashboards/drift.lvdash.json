@@ -2,13 +2,11 @@
   "datasets": [
     {
       "name": "input_drift",
-      "displayName": "Input drift (PSI per channel)",
+      "displayName": "Input drift per Scene (PSI per channel)",
       "queryLines": [
         "SELECT scene_id, predicted_at, 'VV' AS series, psi_vv AS psi FROM scene_drift\n",
         "UNION ALL\n",
-        "SELECT scene_id, predicted_at, 'VH' AS series, psi_vh AS psi FROM scene_drift\n",
-        "UNION ALL\n",
-        "SELECT scene_id, predicted_at, 'warn threshold' AS series, psi_warn_threshold AS psi FROM scene_drift\n"
+        "SELECT scene_id, predicted_at, 'VH' AS series, psi_vh AS psi FROM scene_drift\n"
       ]
     },
     {
@@ -26,7 +24,20 @@
       "name": "scenes",
       "displayName": "Drift per Scene",
       "queryLines": [
-        "SELECT * FROM scene_drift ORDER BY predicted_at DESC\n"
+        "SELECT scene_id, model_version, processing_chain_version, predicted_at, psi_vv, psi_vh,\n",
+        "  water_fraction, prediction_drift_warn, dataset_version\n",
+        "FROM scene_drift ORDER BY predicted_at DESC\n"
+      ]
+    },
+    {
+      "name": "window_drift",
+      "displayName": "Input drift per Drift window (pooled PSI)",
+      "queryLines": [
+        "SELECT last_predicted_at, 'VV' AS series, psi_vv AS psi FROM drift_windows\n",
+        "UNION ALL\n",
+        "SELECT last_predicted_at, 'VH' AS series, psi_vh AS psi FROM drift_windows\n",
+        "UNION ALL\n",
+        "SELECT last_predicted_at, 'warn threshold' AS series, psi_warn_threshold AS psi FROM drift_windows\n"
       ]
     }
   ],
@@ -41,8 +52,9 @@
             "multilineTextboxSpec": {
               "lines": [
                 "## Drift per Scene\n",
-                "Input drift: PSI of each Scene's Chip-path backscatter against the Champion's Drift reference. ",
-                "Prediction drift: water fraction of the Water mask (not Flood extent, ADR 0001). ",
+                "Input drift warns on a Drift window: the pooled backscatter of the last N Scenes against the Champion's Drift reference (ADR 0002). ",
+                "Per-Scene PSI is shown for finding the Scene behind a breach; it never warns on its own. ",
+                "Prediction drift: water fraction of the Water mask per Scene (not Flood extent, ADR 0001). ",
                 "Thresholds come from `configs/monitoring.yaml` and are stored on each row."
               ]
             }
@@ -52,6 +64,71 @@
             "y": 0,
             "width": 6,
             "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "window_psi",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "window_drift",
+                  "fields": [
+                    {
+                      "name": "last_predicted_at",
+                      "expression": "`last_predicted_at`"
+                    },
+                    {
+                      "name": "psi",
+                      "expression": "`psi`"
+                    },
+                    {
+                      "name": "series",
+                      "expression": "`series`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "last_predicted_at",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Last Scene in the window predicted at"
+                },
+                "y": {
+                  "fieldName": "psi",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "PSI"
+                },
+                "color": {
+                  "fieldName": "series",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Series"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Input drift per Drift window: pooled PSI and warn threshold"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 6,
+            "height": 6
           }
         },
         {
@@ -108,13 +185,13 @@
               },
               "frame": {
                 "showTitle": true,
-                "title": "Input drift: PSI per channel"
+                "title": "Input drift per Scene: PSI per channel (no warning)"
               }
             }
           },
           "position": {
             "x": 0,
-            "y": 2,
+            "y": 8,
             "width": 3,
             "height": 6
           }
@@ -179,7 +256,7 @@
           },
           "position": {
             "x": 3,
-            "y": 2,
+            "y": 8,
             "width": 3,
             "height": 6
           }
@@ -216,10 +293,6 @@
                     {
                       "name": "psi_vh",
                       "expression": "`psi_vh`"
-                    },
-                    {
-                      "name": "input_drift_warn",
-                      "expression": "`input_drift_warn`"
                     },
                     {
                       "name": "water_fraction",
@@ -268,10 +341,6 @@
                     "displayName": "PSI VH"
                   },
                   {
-                    "fieldName": "input_drift_warn",
-                    "displayName": "Input drift warn"
-                  },
-                  {
                     "fieldName": "water_fraction",
                     "displayName": "Water fraction"
                   },
@@ -293,7 +362,7 @@
           },
           "position": {
             "x": 0,
-            "y": 8,
+            "y": 14,
             "width": 6,
             "height": 6
           }

@@ -45,3 +45,11 @@ def test_unsupported_type_names_the_field():
 
     with pytest.raises(UnsupportedFieldTypeError, match="blob"):
         ddl_for(Bad)
+
+
+def test_integer_lists_are_bigint_arrays_so_pixel_counts_fit():
+    @dataclass
+    class Counts:
+        counts: list[int]
+
+    assert ddl_for(Counts) == "counts ARRAY<BIGINT>"
