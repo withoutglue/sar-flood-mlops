@@ -1,13 +1,14 @@
-"""Bundle job: set the PSI warn threshold from Chips the Champion was not trained on.
+"""Bundle job: choose the Drift window size and its PSI warn threshold from held-out Chips.
 
     calibrate_psi.py CATALOG SCHEMA MODEL_NAME [--quantile 0.95] [--offset-db 4.0]
+                     [--window-sizes 1 2 5 10 20] [--windows 1000]
 
 Every Chip of the Champion's Dataset version outside the train split (val, Test split,
-Bolivia set, Label stream) goes through the same steps as a Scene in `monitor_drift`. Its
-highest PSI over the channels is compared with the Drift reference. The threshold is the
-`quantile` of those values: what PSI looks like without drift. Each Chip is also measured
-with `offset_db` added, to show whether that threshold catches a shift of that size.
-Read-only: prints the result, writes nothing.
+Bolivia set, Label stream) goes through the same steps as a Scene in `monitor_drift`, once
+as it is and once with `offset_db` added. For each window size N, random Drift windows of N
+Chips are pooled and compared with the Drift reference (ADR 0002). The threshold is the
+`quantile` of the unshifted windows; the detection rate is the share of the same windows,
+shifted, above it. Read-only: prints the result, writes nothing.
 """
 
 import argparse
@@ -21,24 +22,28 @@ from pyspark.sql import Row, SparkSession
 from sarflood.data.patch_tables import PATCHES
 from sarflood.data.splits import PatchSplit
 from sarflood.drift_reference import BackscatterHistogram
-from sarflood.monitor import calibrate_psi_threshold, input_drift, scene_histogram
+from sarflood.monitor import (
+    PsiCalibration,
+    calibrate_psi_threshold,
+    pooled_psi,
+    sample_drift_windows,
+    scene_histogram,
+)
 from sarflood.preprocess.chips import ChipPathConfig
 from sarflood.registry import champion_lineage, drift_inputs
 from sarflood.scene import SceneContractError, read_scene
 from sarflood.storage import UcSchema
 
-PERCENTILES = (50, 90, 95, 99, 100)
-SHOWN_HIGHEST = 10
 CHIPS_TABLE = "chips"
-STARTING_THRESHOLD = 0.2  # the ticket's starting value, for comparison
+SEED = 0
 
 
 @dataclass(frozen=True)
-class ChipPsi:
+class ChipHistograms:
     chip_id: str
     split: str
-    psi: float  # highest over the channels
-    shifted_psi: float
+    histogram: BackscatterHistogram
+    shifted: BackscatterHistogram
 
 
 def main() -> None:
@@ -52,16 +57,24 @@ def main() -> None:
     chips = held_out_chips(spark, uc_schema, lineage.dataset_version)
     print(
         f"v{lineage.model_version}, Dataset version {lineage.dataset_version[:8]}: "
-        f"{len(chips)} held-out Chip(s), shift +{args.offset_db} dB"
+        f"{len(chips)} held-out Chip(s), shift +{args.offset_db} dB, q{args.quantile}, "
+        f"{args.windows} windows per size"
     )
     measured = [
         result
         for chip in chips
-        if (result := measure_chip(chip, reference, chip_path, args.offset_db)) is not None
+        if (result := chip_histograms(chip, chip_path, reference, args.offset_db)) is not None
     ]
     if not measured:
         raise RuntimeError("no held-out Chip could be measured; see the SKIPPED lines above")
-    report(measured, args.quantile)
+    report_per_split(reference, measured)
+    for window_size in args.window_sizes:
+        calibration = calibrate_window(reference, measured, window_size, args)
+        print(
+            f"N={window_size:>3}: threshold {calibration.threshold:.3f}, "
+            f"false warn {calibration.false_warn_rate:.1%}, "
+            f"detection {calibration.detection_rate:.1%}"
+        )
 
 
 def parse_args() -> argparse.Namespace:
@@ -71,6 +84,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("model_name", help="UC model name inside CATALOG.SCHEMA")
     parser.add_argument("--quantile", type=float, default=0.95)
     parser.add_argument("--offset-db", type=float, default=4.0)
+    parser.add_argument("--window-sizes", type=int, nargs="+", default=[1, 2, 5, 10, 20])
+    parser.add_argument("--windows", type=int, default=1000, help="sampled per window size")
     return parser.parse_args()
 
 
@@ -87,51 +102,40 @@ def held_out_chips(spark: SparkSession, uc_schema: UcSchema, dataset_version: st
     return spark.sql(query, args=params).collect()
 
 
-def measure_chip(
-    chip: Row, reference: BackscatterHistogram, chip_path: ChipPathConfig, offset_db: float
-) -> ChipPsi | None:
-    """The Chip's highest channel PSI as it is and shifted; None if it is not a valid Scene."""
+def chip_histograms(
+    chip: Row, chip_path: ChipPathConfig, reference: BackscatterHistogram, offset_db: float
+) -> ChipHistograms | None:
+    """The Chip's histograms as it is and shifted; None if it is not a valid Scene."""
     try:
         db = read_scene(Path(chip.s1_path)).db
     except SceneContractError as error:
         print(f"SKIPPED {error}")
         return None
-    psi = _highest_psi(db, reference, chip_path)
-    shifted = _highest_psi(db + np.float32(offset_db), reference, chip_path)
-    if psi is None or shifted is None:
+    histogram = scene_histogram(db, chip_path, reference)
+    if histogram.counts.sum() == 0:
         print(f"SKIPPED {chip.chip_id}: no valid pixel")
         return None
-    return ChipPsi(chip.chip_id, chip.split, psi, shifted)
+    shifted = scene_histogram(db + np.float32(offset_db), chip_path, reference)
+    return ChipHistograms(chip.chip_id, chip.split, histogram, shifted)
 
 
-def _highest_psi(
-    db: np.ndarray, reference: BackscatterHistogram, chip_path: ChipPathConfig
-) -> float | None:
-    channel_psi = input_drift(reference, scene_histogram(db, chip_path, reference))
-    return max(channel_psi.values()) if channel_psi else None
-
-
-def report(measured: list[ChipPsi], quantile: float) -> None:
-    psi = [chip.psi for chip in measured]
-    shifted = [chip.shifted_psi for chip in measured]
-    for name, values in (("held-out", psi), ("shifted", shifted)):
-        percentiles = np.percentile(values, PERCENTILES)
-        summary = ", ".join(f"p{p} {v:.3f}" for p, v in zip(PERCENTILES, percentiles, strict=True))
-        print(f"{name} PSI over {len(values)} Chips: {summary}")
+def report_per_split(reference: BackscatterHistogram, measured: list[ChipHistograms]) -> None:
     for split in sorted({chip.split for chip in measured}):
-        split_psi = [chip.psi for chip in measured if chip.split == split]
-        print(f"  {split}: {len(split_psi)} Chips, median {np.median(split_psi):.3f}")
-    above = np.mean(np.asarray(psi) > STARTING_THRESHOLD)
-    print(f"Held-out Chips above the starting {STARTING_THRESHOLD}: {above:.1%}")
-    calibration = calibrate_psi_threshold(psi, shifted, quantile)
-    print(
-        f"Calibrated threshold (q{quantile}): {calibration.threshold:.3f}, "
-        f"false warn rate {calibration.false_warn_rate:.1%}, "
-        f"detection rate at the shift {calibration.detection_rate:.1%}"
-    )
-    print(f"Highest {SHOWN_HIGHEST} held-out Chips:")
-    for chip in sorted(measured, key=lambda chip: chip.psi, reverse=True)[:SHOWN_HIGHEST]:
-        print(f"  {chip.chip_id} ({chip.split}): {chip.psi:.3f}, shifted {chip.shifted_psi:.3f}")
+        psi = [pooled_psi(reference, [c.histogram]) for c in measured if c.split == split]
+        print(f"  {split}: {len(psi)} Chips, median single-Chip PSI {np.median(psi):.3f}")
+
+
+def calibrate_window(
+    reference: BackscatterHistogram,
+    measured: list[ChipHistograms],
+    window_size: int,
+    args: argparse.Namespace,
+) -> PsiCalibration:
+    """Threshold and rates for Drift windows of `window_size` Chips, shifted and not."""
+    windows = sample_drift_windows(len(measured), window_size, args.windows, SEED)
+    held_out = [pooled_psi(reference, [measured[i].histogram for i in w]) for w in windows]
+    shifted = [pooled_psi(reference, [measured[i].shifted for i in w]) for w in windows]
+    return calibrate_psi_threshold(held_out, shifted, args.quantile)
 
 
 if __name__ == "__main__":

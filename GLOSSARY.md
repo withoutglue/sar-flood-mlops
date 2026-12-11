@@ -111,3 +111,7 @@ _Avoid_: promotion check, validation
 **Drift reference**:
 The backscatter distribution of a **Champion**'s training **Dataset version**, which incoming **Scenes** are compared against.
 _Avoid_: baseline (that means the Otsu model)
+
+**Drift window**:
+The last N **Scenes** predicted by one **Champion** version. Input drift alerts on their pooled backscatter histogram, compared with the **Drift reference** (ADR 0002).
+_Avoid_: batch (unqualified), rolling window

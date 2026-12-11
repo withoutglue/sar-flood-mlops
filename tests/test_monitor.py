@@ -15,7 +15,9 @@ from sarflood.monitor import (
     drift_record,
     input_drift,
     load_monitoring_config,
+    pooled_psi,
     psi,
+    sample_drift_windows,
     scene_histogram,
 )
 from sarflood.preprocess.chips import ChipPathConfig
@@ -210,3 +212,37 @@ class TestCalibratePsiThreshold:
     def test_rejects_an_empty_held_out_set(self):
         with pytest.raises(ValueError, match="held-out"):
             calibrate_psi_threshold([], [1.0], quantile=0.95)
+
+
+def two_bin_histogram(vv: list[int], vh: list[int]) -> BackscatterHistogram:
+    return BackscatterHistogram(bin_edges=np.array([0.0, 0.5, 1.0]), counts=np.array([vv, vh]))
+
+
+class TestPooledPsi:
+    REFERENCE = two_bin_histogram([10, 10], [10, 10])
+
+    def test_scenes_that_differ_in_opposite_ways_pool_to_no_drift(self):
+        dark = two_bin_histogram([10, 0], [10, 0])
+        bright = two_bin_histogram([0, 10], [0, 10])
+        assert pooled_psi(self.REFERENCE, [dark]) > PSI_WARN
+        assert pooled_psi(self.REFERENCE, [dark, bright]) == 0.0
+
+    def test_is_the_highest_channel_psi(self):
+        scene = two_bin_histogram([10, 10], [10, 0])
+        assert pooled_psi(self.REFERENCE, [scene]) == psi(np.array([10, 10]), np.array([10, 0]))
+
+
+class TestSampleDriftWindows:
+    def test_gives_the_asked_number_of_windows_of_distinct_scenes(self):
+        windows = sample_drift_windows(n_scenes=20, window_size=5, n_windows=50, seed=0)
+        assert len(windows) == 50
+        assert all(len(set(window)) == 5 and set(window) <= set(range(20)) for window in windows)
+
+    def test_is_repeatable_with_a_seed(self):
+        first = sample_drift_windows(n_scenes=20, window_size=5, n_windows=3, seed=7)
+        second = sample_drift_windows(n_scenes=20, window_size=5, n_windows=3, seed=7)
+        assert first == second
+
+    def test_rejects_a_window_larger_than_the_scenes(self):
+        with pytest.raises(ValueError, match="window"):
+            sample_drift_windows(n_scenes=3, window_size=5, n_windows=1, seed=0)

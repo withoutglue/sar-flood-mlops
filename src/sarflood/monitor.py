@@ -175,3 +175,31 @@ def calibrate_psi_threshold(
 
 def _share_above(values: list[float], threshold: float) -> float:
     return float(np.mean(np.asarray(values) > threshold)) if values else 0.0
+
+
+def pooled_psi(reference: BackscatterHistogram, scenes: list[BackscatterHistogram]) -> float:
+    """Highest channel PSI of the Scenes' summed histogram: the input drift of a Drift window.
+
+    Summing counts weights each Scene by its number of valid pixels (ADR 0002).
+    """
+    if any(not np.array_equal(scene.bin_edges, reference.bin_edges) for scene in scenes):
+        raise ValueError("a Scene histogram and the Drift reference have different bins")
+    pooled = BackscatterHistogram(
+        bin_edges=reference.bin_edges, counts=sum(scene.counts for scene in scenes)
+    )
+    channel_psi = input_drift(reference, pooled)
+    if channel_psi is None:
+        raise ValueError("the Drift window has no valid pixel")
+    return max(channel_psi.values())
+
+
+def sample_drift_windows(
+    n_scenes: int, window_size: int, n_windows: int, seed: int
+) -> list[list[int]]:
+    """Random Drift windows for calibration: each is `window_size` distinct Scene indices."""
+    if window_size > n_scenes:
+        raise ValueError(f"window of {window_size} Scenes, but only {n_scenes} Scenes")
+    rng = np.random.default_rng(seed)
+    return [
+        rng.choice(n_scenes, size=window_size, replace=False).tolist() for _ in range(n_windows)
+    ]
