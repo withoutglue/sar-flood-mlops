@@ -38,10 +38,24 @@ Scene − Chip, −3 dB blue … +3 dB red, black = no data. Full-precision GeoT
 | Spain_3285448 | ![](parity/Spain_3285448_diff_vv.png) | ![](parity/Spain_3285448_diff_vh.png) |
 | Sri-Lanka_713926 | ![](parity/Sri-Lanka_713926_diff_vv.png) | ![](parity/Sri-Lanka_713926_diff_vh.png) |
 
+What the maps show:
+
+- **A regular lattice in all 8 maps.** Zones of near-zero Δ alternate periodically with noisy zones: diagonal bands along the flight direction (Ghana, USA, Spain) and a grid of cells (Sri Lanka). The pattern is the same in VV and VH of each Chip. This looks like a beat between the GRD sample grid and the 10 m output grid: where output pixel centres fall on GRD samples, both chains return the same value; between samples, their interpolation kernels (sarsen bilinear vs. GEE's) give different values. DEM differences would follow the relief, not a lattice. Not isolated further: it doesn't bias the result and is below the tolerance.
+- **The noise is concentrated on dark surfaces.** Spain's noisy L-shape (bottom and right) is exactly the dark water in the Chip; in Ghana the noise follows the river and flood channels. VH on the Chip's hand-labelled pixels (Δ decoded from the PNGs, ±0.02 dB quantisation):
+
+| Chip | VH water median abs Δ dB | VH water bias dB | VH dry median abs Δ dB | Chip VH water median dB |
+|---|---|---|---|---|
+| Ghana_141910 | 0.97 | −0.02 | 0.69 | −24.4 |
+| USA_86502 | 0.59 | −0.02 | 0.45 | −24.2 |
+| Spain_3285448 | 1.04 | −0.07 | 0.45 | −30.6 |
+| Sri-Lanka_713926 | 0.64 | +0.00 | 0.47 | −25.8 |
+
+  Low backscatter means low SNR, so noise-removal and interpolation differences weigh more in dB. On water the difference is noise, not offset: bias stays within −0.07 dB. Spain's water (median −30.6 dB) is mostly below the Chip path's VH clip minimum (−30 dB), so much of that difference never reaches the model.
+
 ## Observations
 
 - **No radiometric offset.** Bias is within ±0.01 dB everywhere. Calibration, thermal noise removal and the dB conversion match GEE.
-- **The per-pixel |Δ| is mostly speckle and resampling noise.** It falls by a factor of 3–4 under 5×5 averaging (0.40–0.74 → 0.12–0.22 dB). Likely causes, not isolated: the DEM (NASADEM vs. GEE's SRTM) and the terrain-correction interpolation. Both move individual speckle samples without moving the mean.
+- **The per-pixel |Δ| is mostly resampling noise on speckle.** It falls by a factor of 3–4 under 5×5 averaging (0.40–0.74 → 0.12–0.22 dB), so it moves single samples, not the mean.
 - **VH is noisier than VV** (by 0.07–0.15 dB on every Chip), probably because its lower backscatter lies closer to the noise floor.
 - **Ghana VH (0.74 dB) is the closest to the threshold.** Margin 0.26 dB.
 - **Noise floor (question from ticket 06): GEE does not floor at −50 dB.** Chip VH goes down to −52 dB (Ghana) and −54 dB (Sri Lanka). The Raw path clamps sub-noise power at EPSILON (−50 dB): up to 0.68 % of VH pixels (Spain) sit there, where the Chip has its own low value. Too few to move the median, and both values lie far below the Chip path's VH clip minimum (−30 dB), so the model input is the same. The epsilon stays as it is.
@@ -49,4 +63,5 @@ Scene − Chip, −3 dB blue … +3 dB red, black = no data. Full-precision GeoT
 ## Consequences
 
 - Raw path Scenes from `raw-path-1` pass the Parity check. Ticket 08 (inference Products) can use them.
+- Known per-pixel noise against the Chips, not drift: about 1 dB median |Δ| on water in VH (Ghana, Spain), without bias. Pixels close to the Baseline's −19 dB threshold can flip either way. Input drift monitoring compares histograms, and unbiased noise this small barely changes them.
 - A change to the Raw path (a bump of `RAW_PATH_VERSION`) means a rerun of `slurm/parity_check.sh`.
