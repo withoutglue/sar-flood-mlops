@@ -6,11 +6,14 @@ input_drift:
   # of one model version, against its Drift reference (ADR 0002). One Scene's histogram mostly
   # shows what the Scene contains, so per-Scene PSI is shown but never warns.
   #
-  # Calibrated 2026-12-11 by `calibrate_psi` (Champion v1, 205 held-out Chips, windows mixed
-  # across Events, q0.95): N = 5 -> threshold 0.464, false warn 5.0%, detection of a +4 dB
-  # shift 99.9%. PLACEHOLDER until the single-Event window check confirms it.
+  # Calibrated 2026-12-11 by `calibrate_psi` (Champion v1, 205 held-out Chips, q0.95, shift
+  # +4 dB). Set from windows of a single Event, because one Activation's Products are
+  # predicted together: N = 5 -> 0.722, false warn 5.0%, detection 93.6%. The threshold from
+  # windows mixed across Events (0.464) would warn on 17.3% of single-Event windows.
+  # Larger N does not help single-Event windows (N = 10: detection 92.6%, N = 20: 80.6%):
+  # within one Event, pooling does not average the content away.
   drift_window_size: 5
-  psi_warn_threshold: 0.464
+  psi_warn_threshold: 0.722
 
 prediction_drift:
   # Water fraction of the Water mask (never Flood extent, ADR 0001), as a share of the

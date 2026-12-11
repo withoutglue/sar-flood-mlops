@@ -14,6 +14,8 @@ The calibration on 2026-12-11 (`calibrate_psi`, Champion v1, 205 held-out **Chip
 
 - `scene_drift` keeps one row per Scene, with per-Scene PSI, for the dashboard and for finding the Scene behind a breach.
 - The window size N and its threshold come from `calibrate_psi`, which samples windows of N held-out Chips and the same windows shifted. They are recorded in `configs/monitoring.yaml`, with the false-warn and detection rates measured at that N.
+- The threshold is set from windows of a single Event, not windows mixed across Events. The inference Products come in groups per Activation, and within one Event pooling does not average the content away. On 2026-12-11: N = 5, threshold 0.722, false warn 5%, detection of +4 dB 93.6%. The mixed-window threshold (0.464) would have warned on 17.3% of single-Event windows.
+- Detection is measured for a +4 dB shift only. A smaller radiometric shift (around 1 dB, closer to a real calibration change) is not yet known to be detectable.
 - The alert needs N Scenes from one Champion version before it can fire. After a promotion, input drift is blind until the new version has predicted N Scenes. Triggering it on purpose needs N shifted Scenes.
 - Pooling weights each Scene by its number of valid pixels, so a large Scene counts more than a small one. Full GRD Scenes (ticket 08) are much larger than Chips, so calibrate again once real Scenes exist.
 - Prediction drift (water fraction per Scene, ADR 0001) is unchanged.

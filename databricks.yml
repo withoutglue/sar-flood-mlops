@@ -245,19 +245,41 @@ resources:
       dataset_schema: ${var.schema}
 
   alerts:
-    drift_breach:
-      display_name: sarflood drift breach
+    input_drift:
+      display_name: sarflood input drift
       warehouse_id: ${var.warehouse_id}
-      # Breaches measured in the last day: Drift windows over the PSI threshold (ADR 0002) and
-      # Scenes with a water fraction out of bounds. Evaluated daily after the 06:00 batch
-      # inference run, so each breach is reported once and the alert returns to OK.
+      # Is the most recent Drift window over its PSI threshold (ADR 0002)? The state follows
+      # the current window: it turns OK when a later window is back under the threshold, and
+      # notifies only when the state changes. Evaluated daily after the 06:00 batch inference.
       query_text: |
-        SELECT
-          (SELECT count(*) FROM ${var.catalog}.${var.schema}.drift_windows
-            WHERE input_drift_warn AND measured_at >= current_timestamp() - INTERVAL 1 DAY)
-          + (SELECT count(*) FROM ${var.catalog}.${var.schema}.scene_drift
-            WHERE prediction_drift_warn AND measured_at >= current_timestamp() - INTERVAL 1 DAY)
-          AS breaches
+        SELECT CAST(input_drift_warn AS INT) AS breaches
+        FROM ${var.catalog}.${var.schema}.drift_windows
+        ORDER BY measured_at DESC
+        LIMIT 1
+      evaluation:
+        source:
+          name: breaches
+        comparison_operator: GREATER_THAN
+        threshold:
+          value:
+            double_value: 0
+        empty_result_state: OK
+        notification:
+          notify_on_ok: true
+          subscriptions:
+            - user_email: ${workspace.current_user.userName}
+      schedule:
+        quartz_cron_schedule: "0 0 7 * * ?"
+        timezone_id: UTC
+    prediction_drift:
+      display_name: sarflood prediction drift
+      warehouse_id: ${var.warehouse_id}
+      # Scenes measured in the last day with a water fraction out of bounds (ADR 0001).
+      # Kept apart from input drift so one signal cannot hide the other.
+      query_text: |
+        SELECT count(*) AS breaches
+        FROM ${var.catalog}.${var.schema}.scene_drift
+        WHERE prediction_drift_warn AND measured_at >= current_timestamp() - INTERVAL 1 DAY
       evaluation:
         source:
           name: breaches
