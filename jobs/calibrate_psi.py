@@ -29,6 +29,7 @@ from sarflood.storage import UcSchema
 
 PERCENTILES = (50, 90, 95, 99, 100)
 SHOWN_HIGHEST = 10
+CHIPS_TABLE = "chips"
 STARTING_THRESHOLD = 0.2  # the ticket's starting value, for comparison
 
 
@@ -58,6 +59,8 @@ def main() -> None:
         for chip in chips
         if (result := measure_chip(chip, reference, chip_path, args.offset_db)) is not None
     ]
+    if not measured:
+        raise RuntimeError("no held-out Chip could be measured; see the SKIPPED lines above")
     report(measured, args.quantile)
 
 
@@ -72,9 +75,13 @@ def parse_args() -> argparse.Namespace:
 
 
 def held_out_chips(spark: SparkSession, uc_schema: UcSchema, dataset_version: str) -> list[Row]:
+    """Chip GeoTIFFs with a held-out split. `patches.s1_path` is the Patch array, not the Chip."""
+    patches = uc_schema.table_full_name(PATCHES.name)
+    chips = uc_schema.table_full_name(CHIPS_TABLE)
     query = (
-        f"SELECT DISTINCT chip_id, split, s1_path FROM {uc_schema.table_full_name(PATCHES.name)} "
-        "WHERE dataset_version = :dataset_version AND split != :train ORDER BY chip_id"
+        f"SELECT DISTINCT p.chip_id, p.split, c.s1_path FROM {patches} p "
+        f"JOIN {chips} c USING (chip_id) "
+        "WHERE p.dataset_version = :dataset_version AND p.split != :train ORDER BY p.chip_id"
     )
     params = {"dataset_version": dataset_version, "train": PatchSplit.TRAIN.value}
     return spark.sql(query, args=params).collect()
