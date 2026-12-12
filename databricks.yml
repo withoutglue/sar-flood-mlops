@@ -362,8 +362,11 @@ resources:
           timeout_seconds: 10800
         - task_key: monitor_drift
           depends_on:
+            - task_key: rollback
             - task_key: rerun_rolled_back
-          run_if: ALL_DONE
+          # Skipped when the swap refused (no success), so the run fails instead of reporting
+          # SUCCESS_WITH_FAILURES; runs after a re-run that rejected a file, as in batch_inference.
+          run_if: AT_LEAST_ONE_SUCCESS
           spark_python_task:
             python_file: ./jobs/monitor_drift.py
             parameters:
@@ -374,8 +377,11 @@ resources:
           timeout_seconds: 1800
         - task_key: flood_extent
           depends_on:
+            - task_key: rollback
             - task_key: rerun_rolled_back
-          run_if: ALL_DONE
+          # Skipped when the swap refused (no success), so the run fails instead of reporting
+          # SUCCESS_WITH_FAILURES; runs after a re-run that rejected a file, as in batch_inference.
+          run_if: AT_LEAST_ONE_SUCCESS
           spark_python_task:
             python_file: ./jobs/flood_extent.py
             parameters:
