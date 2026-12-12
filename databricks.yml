@@ -249,6 +249,30 @@ resources:
               # Keep in step with batch_inference: loads the Champion's Chip path.
               - rasterio==1.4.4
               - mlflow-skinny==3.18.0
+    calibrate_mmu:
+      name: sarflood-calibrate-mmu
+      tasks:
+        - task_key: calibrate_mmu
+          spark_python_task:
+            python_file: ./jobs/calibrate_mmu.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "water_mask"
+              - "${workspace.file_path}/configs/flood_extent.yaml"
+          environment_key: sarflood_mlflow
+          # Downloads the GSW tiles of Chips no Scene has needed yet.
+          timeout_seconds: 3600
+      environments:
+        - environment_key: sarflood_mlflow
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+              # Keep in step with batch_inference: predicts with the Champion.
+              - rasterio==1.4.4
+              - mlflow-skinny==3.18.0
+              - pyyaml==6.0.4
 
   dashboards:
     drift:

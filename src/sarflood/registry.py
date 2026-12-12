@@ -13,12 +13,18 @@ CHAMPION = "champion"
 
 def champion_lineage(model_name: str) -> ChampionLineage:
     """The version @champion points to now, and the Dataset version its run was trained on."""
+    version = MlflowClient().get_model_version_by_alias(model_name, CHAMPION)
+    return version_lineage(model_name, str(version.version))
+
+
+def version_lineage(model_name: str, version: str) -> ChampionLineage:
+    """One registered version and the Dataset version its run was trained on."""
     client = MlflowClient()
-    version = client.get_model_version_by_alias(model_name, CHAMPION)
-    tags = client.get_run(version.run_id).data.tags
+    run_id = client.get_model_version(model_name, version).run_id
+    tags = client.get_run(run_id).data.tags
     if "dataset_version" not in tags:
-        raise RuntimeError(f"{model_name} v{version.version}: run has no dataset_version tag")
-    return ChampionLineage(model_name, str(version.version), tags["dataset_version"])
+        raise RuntimeError(f"{model_name} v{version}: run has no dataset_version tag")
+    return ChampionLineage(model_name, version, tags["dataset_version"])
 
 
 def drift_inputs(model_name: str, version: str) -> tuple[BackscatterHistogram, ChipPathConfig]:

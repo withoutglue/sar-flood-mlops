@@ -12,4 +12,6 @@ polygons:
   # Flood regions smaller than this (4-connected Scene pixels, 10 m) are dropped before
   # polygons are made, and are not counted in the flood area. Scene pixels are a fixed size
   # in degrees, so 50 px is 0.5 ha at the equator and about 0.38 ha at 40 degrees latitude.
+  # The fallback: a model version with a `flood_calibrations` row at this min_occurrence uses
+  # its latest calibrated MMU instead (jobs/calibrate_mmu.py).
   min_mapping_unit_px: 50

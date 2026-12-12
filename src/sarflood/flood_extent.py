@@ -6,7 +6,8 @@ speckle of a pixel classifier would otherwise give millions of one-pixel polygon
 """
 
 import math
-from dataclasses import dataclass, field
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from itertools import pairwise
 from pathlib import Path
@@ -49,6 +50,86 @@ def load_flood_extent_config(path: Path) -> FloodExtentConfig:
     return FloodExtentConfig(
         min_occurrence=int(raw["permanent_water"]["min_occurrence"]),
         min_mapping_unit_px=int(raw["polygons"]["min_mapping_unit_px"]),
+    )
+
+
+@dataclass(frozen=True)
+class MmuCalibration:
+    """The columns of a `flood_calibrations` row that decide which MMU a model version uses."""
+
+    model_name: str
+    model_version: str
+    permanent_water_source: str
+    min_occurrence: int
+    min_mapping_unit_px: int
+    calibrated_at: datetime
+
+
+@dataclass(frozen=True)
+class MinMappingUnits:
+    """The settings each model version's Flood extent is derived under: the config, with the
+    MMU of the version's latest calibration under the same Permanent water settings, if any."""
+
+    config: FloodExtentConfig
+    calibrated: dict[tuple[str, str], int]  # (model_name, model_version) -> MMU
+
+    @classmethod
+    def from_calibrations(
+        cls, config: FloodExtentConfig, calibrations: Iterable[MmuCalibration]
+    ) -> "MinMappingUnits":
+        applicable = (
+            c
+            for c in calibrations
+            if c.permanent_water_source == GSW_VERSION and c.min_occurrence == config.min_occurrence
+        )
+        calibrated = {
+            (c.model_name, c.model_version): c.min_mapping_unit_px
+            for c in sorted(applicable, key=lambda c: c.calibrated_at)
+        }
+        return cls(config, calibrated)
+
+    def config_for(self, prediction: ScenePredictionRecord) -> FloodExtentConfig:
+        key = (prediction.model_name, prediction.model_version)
+        if key not in self.calibrated:
+            return self.config
+        return replace(self.config, min_mapping_unit_px=self.calibrated[key])
+
+    def describe_calibrated(self) -> str:
+        """The calibrated model versions and their MMU, for logs."""
+        units = (f"v{version} {mmu} px" for (_, version), mmu in sorted(self.calibrated.items()))
+        return ", ".join(units) or "none"
+
+
+@dataclass(frozen=True)
+class DerivedSettings:
+    """A Scene and model version that has a `scene_flood_extent` row under these settings."""
+
+    scene_id: str
+    model_name: str
+    model_version: str
+    permanent_water_source: str
+    min_occurrence: int
+    min_mapping_unit_px: int
+
+
+def pending_predictions(
+    predictions: Iterable[ScenePredictionRecord],
+    derived: set[DerivedSettings],
+    units: MinMappingUnits,
+) -> list[ScenePredictionRecord]:
+    """The predictions with no Flood extent under their model version's current settings, so
+    a Scene is derived again when its MMU or the config changes. Order is kept."""
+    return [p for p in predictions if _settings_of(p, units.config_for(p)) not in derived]
+
+
+def _settings_of(prediction: ScenePredictionRecord, config: FloodExtentConfig) -> DerivedSettings:
+    return DerivedSettings(
+        scene_id=prediction.scene_id,
+        model_name=prediction.model_name,
+        model_version=prediction.model_version,
+        permanent_water_source=GSW_VERSION,
+        min_occurrence=config.min_occurrence,
+        min_mapping_unit_px=config.min_mapping_unit_px,
     )
 
 

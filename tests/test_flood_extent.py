@@ -1,5 +1,6 @@
 """Flood extent: Water mask minus Permanent water, small regions removed, polygons."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from itertools import pairwise
 from pathlib import Path
@@ -11,17 +12,22 @@ from rasterio.transform import from_origin
 from sarflood.flood_extent import (
     FLOOD,
     NOT_FLOOD,
+    DerivedSettings,
     FloodExtentConfig,
+    MinMappingUnits,
+    MmuCalibration,
     SceneFloodExtent,
     derive_flood_extent,
     flood_extent,
     flood_polygon_rows,
     flood_polygons,
     load_flood_extent_config,
+    pending_predictions,
     remove_small_regions,
     scene_flood_extent_record,
 )
 from sarflood.infer import ScenePredictionRecord
+from sarflood.ingest.jrc_gsw import GSW_VERSION
 from sarflood.models.pyfunc import DRY, NO_DATA, WATER
 
 W, D, N = WATER, DRY, NO_DATA
@@ -208,3 +214,65 @@ class TestRecords:
             "a431b72e",
         )
         assert record.processing_chain_version == PREDICTION.processing_chain_version
+
+
+def calibration(version: str, mmu: int, day: int, min_occurrence: int = 50, source=GSW_VERSION):
+    return MmuCalibration(
+        model_name="workspace.sarflood_dev.water_mask",
+        model_version=version,
+        permanent_water_source=source,
+        min_occurrence=min_occurrence,
+        min_mapping_unit_px=mmu,
+        calibrated_at=datetime(2026, 12, day, tzinfo=UTC),
+    )
+
+
+class TestMinMappingUnits:
+    def test_the_latest_calibration_of_the_model_version_wins(self):
+        units = MinMappingUnits.from_calibrations(
+            CONFIG, [calibration("1", 10, day=13), calibration("1", 5, day=12)]
+        )
+        assert units.config_for(PREDICTION) == FloodExtentConfig(50, min_mapping_unit_px=10)
+
+    def test_a_model_version_without_calibration_uses_the_config_value(self):
+        units = MinMappingUnits.from_calibrations(CONFIG, [calibration("2", 10, day=13)])
+        assert units.config_for(PREDICTION) == CONFIG
+
+    def test_a_calibration_under_other_permanent_water_settings_does_not_apply(self):
+        units = MinMappingUnits.from_calibrations(
+            CONFIG,
+            [
+                calibration("1", 5, day=12),
+                calibration("1", 10, day=13, min_occurrence=60),
+                calibration("1", 25, day=14, source="gsw-1.5-2025"),
+            ],
+        )
+        assert units.config_for(PREDICTION).min_mapping_unit_px == 5
+
+
+def derived_under(mmu: int, prediction: ScenePredictionRecord = PREDICTION) -> DerivedSettings:
+    return DerivedSettings(
+        scene_id=prediction.scene_id,
+        model_name=prediction.model_name,
+        model_version=prediction.model_version,
+        permanent_water_source=GSW_VERSION,
+        min_occurrence=50,
+        min_mapping_unit_px=mmu,
+    )
+
+
+class TestPendingPredictions:
+    def test_a_scene_derived_under_its_current_settings_is_not_pending(self):
+        units = MinMappingUnits.from_calibrations(CONFIG, [])
+        assert pending_predictions([PREDICTION], {derived_under(50)}, units) == []
+
+    def test_a_scene_whose_model_version_was_calibrated_since_is_derived_again(self):
+        units = MinMappingUnits.from_calibrations(CONFIG, [calibration("1", 10, day=13)])
+        assert pending_predictions([PREDICTION], {derived_under(50)}, units) == [PREDICTION]
+        assert pending_predictions([PREDICTION], {derived_under(10)}, units) == []
+
+    def test_each_model_version_is_checked_against_its_own_unit(self):
+        v2 = replace(PREDICTION, model_version="2")
+        units = MinMappingUnits.from_calibrations(CONFIG, [calibration("2", 10, day=13)])
+        derived = {derived_under(50), derived_under(50, v2)}
+        assert pending_predictions([PREDICTION, v2], derived, units) == [v2]

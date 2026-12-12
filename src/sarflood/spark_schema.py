@@ -17,6 +17,7 @@ SPARK_TYPES = {
     float: "DOUBLE",
     list[str]: "ARRAY<STRING>",
     list[int]: "ARRAY<BIGINT>",
+    list[float]: "ARRAY<DOUBLE>",
 }
 
 

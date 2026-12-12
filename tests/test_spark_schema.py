@@ -53,3 +53,11 @@ def test_integer_lists_are_bigint_arrays_so_pixel_counts_fit():
         counts: list[int]
 
     assert ddl_for(Counts) == "counts ARRAY<BIGINT>"
+
+
+def test_float_lists_are_double_arrays():
+    @dataclass
+    class Metrics:
+        iou: list[float]
+
+    assert ddl_for(Metrics) == "iou ARRAY<DOUBLE>"

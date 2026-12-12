@@ -16,7 +16,10 @@ from pathlib import Path
 import numpy as np
 import rasterio
 from affine import Affine
+from rasterio.transform import array_bounds
 from rasterio.windows import Window
+
+from sarflood.ingest.http import HTTP
 
 GSW_VERSION = "gsw-1.4-2021"
 GSW_OCCURRENCE_URL = "https://storage.googleapis.com/global-surface-water/downloads2021/occurrence"
@@ -86,6 +89,27 @@ def _write_atomically(destination: Path, data: bytes) -> Path:
     partial.write_bytes(data)
     os.replace(partial, destination)
     return destination
+
+
+@dataclass(frozen=True)
+class PermanentWaterSource:
+    """Permanent water for any north-up EPSG:4326 grid, from GSW tiles cached in `cache_dir`
+    (downloaded on first use)."""
+
+    cache_dir: Path
+    min_occurrence: int
+    fetch_bytes: Callable[[str], bytes]
+
+    @classmethod
+    def from_raw_volume(cls, raw_volume: Path, min_occurrence: int) -> "PermanentWaterSource":
+        """Tiles cached in the `raw` Volume, downloaded from GSW over HTTP."""
+        return cls(gsw_cache_dir(raw_volume), min_occurrence, HTTP.fetch_bytes)
+
+    def on_grid(self, transform: Affine, shape: tuple[int, int]) -> np.ndarray:
+        west, south, east, north = array_bounds(*shape, transform)
+        tiles = gsw_tiles_covering(west=west, south=south, east=east, north=north)
+        paths = cache_gsw_tiles(tiles, self.cache_dir, self.fetch_bytes)
+        return permanent_water(paths, transform, shape, self.min_occurrence)
 
 
 def permanent_water(

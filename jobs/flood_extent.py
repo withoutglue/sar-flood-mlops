@@ -2,53 +2,51 @@
 
     flood_extent.py CATALOG SCHEMA FLOOD_EXTENT_CONFIG
 
-Runs after batch inference. For each `scene_predictions` row with no `scene_flood_extent` row
-under the current settings: read its Water mask, take JRC GSW Permanent water on the Scene grid
-(GSW tiles cached in the `raw` Volume), subtract it, drop flood regions below the minimum
-mapping unit and make polygons. Spatial SQL turns them into `GEOMETRY(4326)` with a geodesic
-area in `flood_polygons`; then one `scene_flood_extent` row commits them with the flood area.
-Scenes predicted before this task existed are covered on its first run.
+Runs after batch inference. Each model version's settings are the config, with the minimum
+mapping unit (MMU) of its latest `flood_calibrations` row under the same Permanent water
+settings, if any (`calibrate_mmu`). For each `scene_predictions` row with no
+`scene_flood_extent` row under its model version's settings: read its Water mask, take JRC
+GSW Permanent water on the Scene grid (GSW tiles cached in the `raw` Volume), subtract it,
+drop flood regions below the MMU and make polygons. Spatial SQL turns them into
+`GEOMETRY(4326)` with a geodesic area in `flood_polygons`; then one `scene_flood_extent` row
+commits them with the flood area. Scenes predicted before this task existed, and Scenes whose
+model version has been calibrated since, are derived on its next run.
 
 A Water mask that cannot be read is skipped; the other Scenes still run, then the task fails
 and names the skipped ones, as batch inference does with rejected files.
 
-The `scene_summary` view puts each Scene's flood area under the current settings next to its
-water fraction.
+The `scene_summary` view puts each Scene's flood area under its model version's settings next
+to its water fraction.
 """
 
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, fields
 from pathlib import Path
 
-import numpy as np
 import rasterio
-from affine import Affine
 from pyspark.sql import SparkSession
 from rasterio.errors import RasterioIOError
-from rasterio.transform import array_bounds
 
 from sarflood.flood_extent import (
     FLOOD_POLYGONS_TABLE,
     SCENE_FLOOD_EXTENT,
+    DerivedSettings,
     FloodExtentConfig,
     FloodPolygonRow,
+    MinMappingUnits,
+    MmuCalibration,
     SceneFloodExtent,
     SceneFloodExtentRecord,
     derive_flood_extent,
     flood_polygon_rows,
     flood_polygons_create_sql,
     load_flood_extent_config,
+    pending_predictions,
     scene_flood_extent_record,
 )
 from sarflood.infer import SCENE_PREDICTIONS, ScenePredictionRecord
-from sarflood.ingest.http import HTTP
-from sarflood.ingest.jrc_gsw import (
-    GSW_VERSION,
-    cache_gsw_tiles,
-    gsw_cache_dir,
-    gsw_tiles_covering,
-    permanent_water,
-)
+from sarflood.ingest.jrc_gsw import GSW_VERSION, PermanentWaterSource
+from sarflood.mmu_calibration import FLOOD_CALIBRATIONS
 from sarflood.scene import EXPECTED_EPSG
 from sarflood.spark_schema import ddl_for
 from sarflood.storage import UcSchema, Volume
@@ -64,14 +62,16 @@ def main() -> None:
     tables = FloodTables(spark, uc_schema)
     tables.create_if_missing(config)
 
-    pending = tables.predictions_without_flood_extent(config)
+    units = MinMappingUnits.from_calibrations(config, tables.calibrations())
+    pending = pending_predictions(tables.predictions(), tables.derived_settings(), units)
     print(
-        f"{len(pending)} Scene prediction(s) without Flood extent "
-        f"({GSW_VERSION}, occurrence >= {config.min_occurrence}, "
-        f"min mapping unit {config.min_mapping_unit_px} px)"
+        f"{len(pending)} Scene prediction(s) without Flood extent under their settings "
+        f"({GSW_VERSION}, occurrence >= {config.min_occurrence}; min mapping unit "
+        f"{config.min_mapping_unit_px} px unless calibrated: {units.describe_calibrated()})"
     )
-    deriver = FloodExtentDeriver(config, gsw_cache_dir(uc_schema.volume_path(Volume.RAW)))
-    derive_pending(pending, deriver, tables)
+    raw_volume = uc_schema.volume_path(Volume.RAW)
+    gsw = PermanentWaterSource.from_raw_volume(raw_volume, config.min_occurrence)
+    derive_pending(pending, FloodExtentDeriver(gsw), tables, units)
 
 
 def parse_args() -> argparse.Namespace:
@@ -83,18 +83,22 @@ def parse_args() -> argparse.Namespace:
 
 
 def derive_pending(
-    pending: list[ScenePredictionRecord], deriver: "FloodExtentDeriver", tables: "FloodTables"
+    pending: list[ScenePredictionRecord],
+    deriver: "FloodExtentDeriver",
+    tables: "FloodTables",
+    units: MinMappingUnits,
 ) -> None:
     """Derive and record each Scene; fail after the last one if any Water mask was unreadable."""
     unreadable = []
     for prediction in pending:
+        config = units.config_for(prediction)
         try:
-            extent = deriver.derive(prediction)
+            extent = deriver.derive(prediction, config.min_mapping_unit_px)
         except RasterioIOError as error:
             print(f"SKIPPED {prediction.scene_id} v{prediction.model_version}: {error}")
             unreadable.append(prediction.water_mask_path)
             continue
-        record = tables.record(prediction, extent, deriver.config)
+        record = tables.record(prediction, extent, config)
         print(_report(prediction, record))
     if unreadable:
         raise RuntimeError(f"{len(unreadable)} Water mask(s) could not be read: {unreadable}")
@@ -102,7 +106,8 @@ def derive_pending(
 
 def _report(prediction: ScenePredictionRecord, record: SceneFloodExtentRecord) -> str:
     return (
-        f"{record.scene_id} v{record.model_version}: flood area {record.flood_area_m2:.0f} m2, "
+        f"{record.scene_id} v{record.model_version} (MMU {record.min_mapping_unit_px} px): "
+        f"flood area {record.flood_area_m2:.0f} m2, "
         f"{record.n_polygons} polygon(s), water fraction {prediction.water_fraction}, "
         f"permanent {record.permanent_water_fraction}, flood {record.flood_fraction}"
     )
@@ -111,24 +116,17 @@ def _report(prediction: ScenePredictionRecord, record: SceneFloodExtentRecord) -
 class FloodExtentDeriver:
     """Derives a Scene's Flood extent from its stored Water mask and cached GSW tiles."""
 
-    def __init__(self, config: FloodExtentConfig, gsw_cache: Path) -> None:
-        self.config = config
-        self._gsw_cache = gsw_cache
+    def __init__(self, gsw: PermanentWaterSource) -> None:
+        self._gsw = gsw
 
-    def derive(self, prediction: ScenePredictionRecord) -> SceneFloodExtent:
+    def derive(
+        self, prediction: ScenePredictionRecord, min_mapping_unit_px: int
+    ) -> SceneFloodExtent:
         with rasterio.open(prediction.water_mask_path) as dataset:
             _require_north_up_lon_lat(dataset)
             water_mask, transform = dataset.read(1), dataset.transform
-        permanent = self._permanent_water(transform, water_mask.shape)
-        return derive_flood_extent(
-            water_mask, permanent, transform, self.config.min_mapping_unit_px
-        )
-
-    def _permanent_water(self, transform: Affine, shape: tuple[int, int]) -> np.ndarray:
-        west, south, east, north = array_bounds(*shape, transform)
-        tiles = gsw_tiles_covering(west=west, south=south, east=east, north=north)
-        paths = cache_gsw_tiles(tiles, self._gsw_cache, HTTP.fetch_bytes)
-        return permanent_water(paths, transform, shape, self.config.min_occurrence)
+        permanent = self._gsw.on_grid(transform, water_mask.shape)
+        return derive_flood_extent(water_mask, permanent, transform, min_mapping_unit_px)
 
 
 def _require_north_up_lon_lat(dataset) -> None:
@@ -140,38 +138,42 @@ def _require_north_up_lon_lat(dataset) -> None:
 
 
 class FloodTables:
-    """Reads `scene_predictions`; appends to `flood_polygons` and `scene_flood_extent`."""
+    """Reads `scene_predictions` and `flood_calibrations`; appends to `flood_polygons` and
+    `scene_flood_extent`."""
 
     def __init__(self, spark: SparkSession, uc_schema: UcSchema) -> None:
         self._spark = spark
         self._predictions = uc_schema.table_full_name(SCENE_PREDICTIONS.name)
         self._flood_extent = uc_schema.table_full_name(SCENE_FLOOD_EXTENT.name)
         self._polygons = uc_schema.table_full_name(FLOOD_POLYGONS_TABLE)
+        self._calibrations = uc_schema.table_full_name(FLOOD_CALIBRATIONS.name)
         self._summary_view = uc_schema.table_full_name(SCENE_SUMMARY_VIEW)
 
     def create_if_missing(self, config: FloodExtentConfig) -> None:
-        """The two tables, and the summary view for the current settings."""
-        for statement in SCENE_FLOOD_EXTENT.statements(self._flood_extent):
-            self._spark.sql(statement)
+        """The tables, and the summary view for the current settings. `flood_calibrations` is
+        created empty if no calibration has run, so it can be read."""
+        for table, full_name in (
+            (SCENE_FLOOD_EXTENT, self._flood_extent),
+            (FLOOD_CALIBRATIONS, self._calibrations),
+        ):
+            for statement in table.statements(full_name):
+                self._spark.sql(statement)
         self._spark.sql(flood_polygons_create_sql(self._polygons))
         self._spark.sql(self._summary_view_sql(config))
 
-    def predictions_without_flood_extent(
-        self, config: FloodExtentConfig
-    ) -> list[ScenePredictionRecord]:
-        query = (
-            f"SELECT p.* FROM {self._predictions} p LEFT ANTI JOIN ("
-            f"SELECT * FROM {self._flood_extent} WHERE permanent_water_source = :source "
-            "AND min_occurrence = :min_occurrence AND min_mapping_unit_px = :min_mapping_unit_px"
-            ") f USING (scene_id, model_name, model_version) ORDER BY p.predicted_at"
-        )
-        params = {
-            "source": GSW_VERSION,
-            "min_occurrence": config.min_occurrence,
-            "min_mapping_unit_px": config.min_mapping_unit_px,
-        }
-        rows = self._spark.sql(query, args=params).collect()
+    def predictions(self) -> list[ScenePredictionRecord]:
+        rows = self._spark.sql(f"SELECT * FROM {self._predictions} ORDER BY predicted_at").collect()
         return [ScenePredictionRecord(**row.asDict()) for row in rows]
+
+    def derived_settings(self) -> set[DerivedSettings]:
+        columns = ", ".join(f.name for f in fields(DerivedSettings))
+        rows = self._spark.sql(f"SELECT DISTINCT {columns} FROM {self._flood_extent}").collect()
+        return {DerivedSettings(**row.asDict()) for row in rows}
+
+    def calibrations(self) -> list[MmuCalibration]:
+        columns = ", ".join(f.name for f in fields(MmuCalibration))
+        rows = self._spark.sql(f"SELECT {columns} FROM {self._calibrations}").collect()
+        return [MmuCalibration(**row.asDict()) for row in rows]
 
     def record(
         self, prediction: ScenePredictionRecord, extent: SceneFloodExtent, config: FloodExtentConfig
@@ -210,27 +212,42 @@ class FloodTables:
         return float(row.area)
 
     def _summary_view_sql(self, config: FloodExtentConfig) -> str:
-        """Each predicted Scene with its Flood extent under the current settings; the flood
-        columns are NULL until it is derived. Views take no parameters: the settings are
-        validated ints and a code constant, so inlining them is safe."""
+        """Each predicted Scene with its Flood extent under its model version's settings: the
+        MMU of the latest applicable calibration (as `MinMappingUnits`), else the config's. The
+        settings columns show what the Scene is derived under; the flood columns are NULL until
+        it is. Views take no parameters: the settings are validated ints and a code constant,
+        so inlining them is safe."""
+        source, min_occurrence = GSW_VERSION, int(config.min_occurrence)
         return f"""
 CREATE OR REPLACE VIEW {self._summary_view}
 COMMENT 'Per Scene and model version: water fraction (Water mask) and flood area (Flood extent)'
-AS SELECT
-    p.scene_id, p.model_name, p.model_version, p.dataset_version, p.processing_chain_version,
-    p.valid_fraction, p.water_fraction,
+AS WITH calibrated AS (
+    SELECT model_name, model_version, min_mapping_unit_px FROM {self._calibrations}
+    WHERE permanent_water_source = '{source}' AND min_occurrence = {min_occurrence}
+    QUALIFY row_number() OVER (
+        PARTITION BY model_name, model_version ORDER BY calibrated_at DESC
+    ) = 1
+), settings AS (
+    SELECT p.*,
+        coalesce(c.min_mapping_unit_px, {int(config.min_mapping_unit_px)}) AS mmu,
+        c.min_mapping_unit_px IS NOT NULL AS mmu_calibrated
+    FROM {self._predictions} p LEFT JOIN calibrated c USING (model_name, model_version)
+)
+SELECT
+    s.scene_id, s.model_name, s.model_version, s.dataset_version, s.processing_chain_version,
+    s.valid_fraction, s.water_fraction,
     f.permanent_water_fraction, f.flood_fraction, f.flood_area_m2, f.n_polygons,
-    f.permanent_water_source, f.min_occurrence, f.min_mapping_unit_px, f.flood_extent_id,
-    p.water_mask_path, p.predicted_at, f.derived_at
-FROM {self._predictions} p
+    '{source}' AS permanent_water_source, {min_occurrence} AS min_occurrence,
+    s.mmu AS min_mapping_unit_px, s.mmu_calibrated, f.flood_extent_id,
+    s.water_mask_path, s.predicted_at, f.derived_at
+FROM settings s
 LEFT JOIN (
     SELECT * FROM {self._flood_extent}
-    WHERE permanent_water_source = '{GSW_VERSION}'
-        AND min_occurrence = {int(config.min_occurrence)}
-        AND min_mapping_unit_px = {int(config.min_mapping_unit_px)}
-) f USING (scene_id, model_name, model_version)
+    WHERE permanent_water_source = '{source}' AND min_occurrence = {min_occurrence}
+) f ON f.scene_id = s.scene_id AND f.model_name = s.model_name
+    AND f.model_version = s.model_version AND f.min_mapping_unit_px = s.mmu
 QUALIFY row_number() OVER (
-    PARTITION BY p.scene_id, p.model_name, p.model_version ORDER BY f.derived_at DESC
+    PARTITION BY s.scene_id, s.model_name, s.model_version ORDER BY f.derived_at DESC
 ) = 1
 """
 
