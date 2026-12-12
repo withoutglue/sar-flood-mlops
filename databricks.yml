@@ -151,6 +151,14 @@ resources:
               - "${workspace.file_path}/configs/dataset.yaml"
           environment_key: sarflood_dataset
           timeout_seconds: 3600
+        - task_key: export_dataset_manifest
+          depends_on:
+            - task_key: build_dataset_version
+          spark_python_task:
+            python_file: ./jobs/export_dataset_manifest.py
+            parameters: ["${var.catalog}", "${var.schema}"]
+          environment_key: sarflood_dataset
+          timeout_seconds: 1800
       environments:
         - environment_key: sarflood_dataset
           spec:
@@ -179,6 +187,60 @@ resources:
               - rasterio==1.4.4
               # Skinny: no server deps, so the preinstalled numpy/pandas stay as they are.
               - mlflow-skinny==3.18.0
+    export_dataset_manifest:
+      name: sarflood-export-dataset-manifest
+      tasks:
+        - task_key: export_dataset_manifest
+          spark_python_task:
+            python_file: ./jobs/export_dataset_manifest.py
+            parameters: ["${var.catalog}", "${var.schema}"]
+          environment_key: sarflood_dataset
+          timeout_seconds: 1800
+      environments:
+        - environment_key: sarflood_dataset
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+              - pyyaml==6.0.4
+    train_unet:
+      name: sarflood-train-unet
+      tasks:
+        - task_key: train_unet
+          spark_python_task:
+            python_file: ./jobs/train_unet.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "water_mask"
+              - "v1"
+              - "${workspace.file_path}/configs/unet.yaml"
+          environment_key: sarflood_unet
+          # CPU only: 30 epochs on ~1.4k Patches.
+          timeout_seconds: 14400
+        - task_key: evaluation_gate
+          depends_on:
+            - task_key: train_unet
+          spark_python_task:
+            python_file: ./jobs/evaluation_gate.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "water_mask"
+              - "${workspace.file_path}/configs/gate.yaml"
+          environment_key: sarflood_unet
+          timeout_seconds: 3600
+      environments:
+        - environment_key: sarflood_unet
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+              # Keep in step with train_baseline and evaluation_gate.
+              - rasterio==1.4.4
+              - mlflow-skinny==3.18.0
+              - pyyaml==6.0.4
+              - -r ${workspace.file_path}/requirements/torch-cpu.txt
     evaluation_gate:
       name: sarflood-evaluation-gate
       tasks:
@@ -202,6 +264,8 @@ resources:
               - rasterio==1.4.4
               - mlflow-skinny==3.18.0
               - pyyaml==6.0.4
+              # The U-Net stack: loading a U-Net pyfunc unpickles torch modules.
+              - -r ${workspace.file_path}/requirements/torch-cpu.txt
     register_dummy_challenger:
       name: sarflood-register-dummy-challenger
       tasks:
@@ -272,6 +336,8 @@ resources:
               - rasterio==1.4.4
               - mlflow-skinny==3.18.0
               - pyyaml==6.0.4
+              # The U-Net stack: loading a U-Net pyfunc unpickles torch modules.
+              - -r ${workspace.file_path}/requirements/torch-cpu.txt
     calibrate_psi:
       name: sarflood-calibrate-psi
       tasks:
@@ -290,6 +356,8 @@ resources:
               # Keep in step with batch_inference: loads the Champion's Chip path.
               - rasterio==1.4.4
               - mlflow-skinny==3.18.0
+              # The U-Net stack: loading a U-Net pyfunc unpickles torch modules.
+              - -r ${workspace.file_path}/requirements/torch-cpu.txt
     calibrate_mmu:
       name: sarflood-calibrate-mmu
       tasks:
@@ -314,6 +382,8 @@ resources:
               - rasterio==1.4.4
               - mlflow-skinny==3.18.0
               - pyyaml==6.0.4
+              # The U-Net stack: loading a U-Net pyfunc unpickles torch modules.
+              - -r ${workspace.file_path}/requirements/torch-cpu.txt
 
   dashboards:
     drift:

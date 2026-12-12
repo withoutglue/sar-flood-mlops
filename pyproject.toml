@@ -30,8 +30,26 @@ ml = [
     "rasterio==1.4.4",
 ]
 
+# The U-Net and every job that loads it (the pyfunc unpickles torch modules). Linux gets the
+# CPU wheels: PyPI's Linux torch pulls ~3 GB of CUDA libraries that CI, serverless and Roihu
+# (all CPU) never use. Keep versions in step with requirements/torch-cpu.txt.
+train = [
+    "segmentation-models-pytorch>=0.6.0",
+    "torch>=2.15.0",
+    "torchvision",
+]
+
 [tool.uv]
-default-groups = ["dev", "ml"]
+default-groups = ["dev", "ml", "train"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [tool.ruff]
 line-length = 100

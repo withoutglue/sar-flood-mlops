@@ -49,13 +49,15 @@ class WaterMaskModel(mlflow.pyfunc.PythonModel):
 def pyfunc_spec(model: WaterMaskModel, sample_db: np.ndarray) -> dict:
     """Keyword arguments for `mlflow.pyfunc.log_model` / `save_model`.
 
-    The `sarflood` package travels with the model as code, so loading needs no wheel.
+    The `sarflood` package travels with the model as code, so loading needs no wheel. A
+    segmenter with a `pip_requirements` property (the U-Net) adds its own.
     """
+    requirements = [f"mlflow=={mlflow.__version__}", f"numpy=={np.__version__}"]
     return {
         "python_model": model,
         "signature": _any_size(infer_signature(sample_db, model.predict(None, sample_db))),
         "code_paths": [str(Path(sarflood.__file__).parent)],
-        "pip_requirements": [f"mlflow=={mlflow.__version__}", f"numpy=={np.__version__}"],
+        "pip_requirements": requirements + getattr(model.segmenter, "pip_requirements", []),
     }
 
 

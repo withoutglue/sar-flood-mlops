@@ -10,7 +10,6 @@ and predicts on one Bolivia Chip.
 """
 
 import argparse
-import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 
@@ -20,22 +19,23 @@ import rasterio
 from mlflow import MlflowClient
 from pyspark.sql import Row, SparkSession
 
+from sarflood.data.dataset_folder import DatasetManifest
 from sarflood.data.dataset_version import load_chip_path_config
 from sarflood.data.patch_tables import DATASET_VERSIONS, PATCHES
 from sarflood.data.splits import PatchSplit
 from sarflood.drift_reference import ARTIFACT_NAME as DRIFT_REFERENCE_ARTIFACT
-from sarflood.drift_reference import BackscatterHistogram, valid_patch_pixels
-from sarflood.evaluate import ChipScore, PatchPrediction, score_chips, split_metrics
+from sarflood.drift_reference import BackscatterHistogram
+from sarflood.evaluate import PatchPrediction, score_chips
 from sarflood.models.baseline import OtsuBaseline
 from sarflood.models.pyfunc import NO_DATA, WATER, WaterMaskModel, pyfunc_spec
 from sarflood.preprocess.chips import CHANNELS
-from sarflood.storage import UcSchema
+from sarflood.run_logging import log_dataset, log_scores
+from sarflood.storage import UcSchema, Volume
 
 CHIPS_TABLE = "chips"
 EXPERIMENT_NAME = "sarflood"
 CHAMPION = "champion"
 SCORED_SPLITS = (PatchSplit.VAL, PatchSplit.BOLIVIA, PatchSplit.TEST)
-MANIFEST_COLUMNS = ("patch_id", "chip_id", "split", "row_off", "col_off")
 
 
 def main() -> None:
@@ -56,7 +56,7 @@ def main() -> None:
 class BaselineRun:
     """Everything one Baseline run logs."""
 
-    version: Row
+    manifest: DatasetManifest
     patches: list[Row]
     drift_reference: BackscatterHistogram
     model: WaterMaskModel
@@ -73,7 +73,7 @@ def fit_baseline(tables: "DatasetTables", dataset_version_name: str) -> Baseline
     drift_reference = training_histogram(patches)
     chip_path = load_chip_path_config(version.config_json)
     return BaselineRun(
-        version=version,
+        manifest=DatasetManifest.from_rows(tables.patches_root, version, patches),
         patches=patches,
         drift_reference=drift_reference,
         model=WaterMaskModel(OtsuBaseline.fit(drift_reference), chip_path),
@@ -96,6 +96,7 @@ class DatasetTables:
     def __init__(self, spark: SparkSession, uc_schema: UcSchema) -> None:
         self._spark = spark
         self._uc_schema = uc_schema
+        self.patches_root = uc_schema.volume_path(Volume.PATCHES)
 
     def version_row(self, name: str) -> Row:
         table = self._uc_schema.table_full_name(DATASET_VERSIONS.name)
@@ -123,11 +124,8 @@ class DatasetTables:
 
 def training_histogram(patches: list[Row]) -> BackscatterHistogram:
     """Per-channel histogram of the training Patches: the Otsu input and the Drift reference."""
-    histogram = BackscatterHistogram.empty()
-    for row in _in_splits(patches, (PatchSplit.TRAIN,)):
-        image, label = _load_patch(row)
-        histogram.add(image, valid_patch_pixels(image, label))
-    return histogram
+    rows = _in_splits(patches, (PatchSplit.TRAIN,))
+    return BackscatterHistogram.of_patches(_load_patch(row) for row in rows)
 
 
 def predict_patches(baseline: OtsuBaseline, patches: list[Row]) -> Iterator[PatchPrediction]:
@@ -145,8 +143,8 @@ def use_databricks_mlflow(spark: SparkSession) -> None:
 
 def log_run(run: BaselineRun, model_name: str) -> str:
     """Log dataset, Drift reference, scores and the pyfunc; return the registered version."""
-    with mlflow.start_run(run_name=f"baseline-otsu-{run.version.name}"):
-        log_dataset(run.version, run.patches)
+    with mlflow.start_run(run_name=f"baseline-otsu-{run.manifest.name}"):
+        log_dataset(run.manifest)
         mlflow.log_params({"model_type": "otsu_vh", "vh_threshold": run.baseline.vh_threshold})
         mlflow.log_dict(run.drift_reference.to_dict(), DRIFT_REFERENCE_ARTIFACT)
         log_scores(score_chips(predict_patches(run.baseline, run.patches)))
@@ -156,24 +154,6 @@ def log_run(run: BaselineRun, model_name: str) -> str:
             **pyfunc_spec(run.model, run.sample_chip),
         )
     return model_info.registered_model_version
-
-
-def log_dataset(version: Row, patches: list[Row]) -> None:
-    mlflow.set_tag("dataset_version", version.dataset_version)
-    mlflow.log_params({"dataset_version": version.dataset_version, "dataset_name": version.name})
-    mlflow.log_dict(json.loads(version.config_json), "dataset/config.json")
-    manifest = [{column: row[column] for column in MANIFEST_COLUMNS} for row in patches]
-    mlflow.log_dict(
-        {"dataset_version": version.dataset_version, "patches": manifest}, "dataset/manifest.json"
-    )
-
-
-def log_scores(scores: list[ChipScore]) -> None:
-    for split, metrics in split_metrics(scores).items():
-        mlflow.log_metrics({f"{split}_{name}": float(value) for name, value in metrics.items()})
-    chip_rows = [score.row() for score in scores]
-    columns = {column: [row[column] for row in chip_rows] for column in chip_rows[0]}
-    mlflow.log_table(columns, "chip_scores.json")
 
 
 def promote_if_no_champion(model_name: str, version: str) -> bool:

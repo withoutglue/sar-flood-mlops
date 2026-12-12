@@ -1,0 +1,7 @@
+# The U-Net stack for Databricks serverless jobs that train or load a U-Net. CPU wheels:
+# PyPI's Linux torch pulls ~3 GB of CUDA libraries. Keep in step with the `train` group in
+# pyproject.toml (uv.lock); the pyfunc logs these versions as its pip requirements.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu
+torchvision==0.29.2+cpu
+segmentation-models-pytorch==0.6.0

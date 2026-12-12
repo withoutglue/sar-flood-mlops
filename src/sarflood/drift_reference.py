@@ -4,6 +4,7 @@ Histograms are over Chip-path values in [0, 1], not dB, so incoming Scenes are c
 the same Chip path. Fixed bins let histograms from many Patches simply add up.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
@@ -25,6 +26,14 @@ class BackscatterHistogram:
             bin_edges=np.linspace(0.0, 1.0, n_bins + 1),
             counts=np.zeros((len(CHANNELS), n_bins), dtype=np.int64),
         )
+
+    @classmethod
+    def of_patches(cls, patches: Iterable[tuple[np.ndarray, np.ndarray]]) -> "BackscatterHistogram":
+        """The histogram of the valid pixels of stored (image, label) Patches."""
+        histogram = cls.empty()
+        for image, label in patches:
+            histogram.add(image, valid_patch_pixels(image, label))
+        return histogram
 
     def add(self, image: np.ndarray, valid: np.ndarray) -> None:
         """Count the valid pixels of one (channels, rows, cols) Chip-path image."""

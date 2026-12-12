@@ -1,6 +1,6 @@
 # Roihu (CPU) Tykky container: raw-GRD processing and scene downloads.
-# Build and usage: roihu/README.md. PyTorch is added on Day 5, pinned to the Databricks
-# training/inference versions, so a challenger logged from Roihu loads on Databricks.
+# Build and usage: roihu/README.md. PyTorch is pinned to the Databricks training/inference
+# versions (requirements/torch-cpu.txt), so a Challenger logged from Roihu loads on Databricks.
 channels:
   - conda-forge
 dependencies:
@@ -24,6 +24,11 @@ dependencies:
   - numcodecs
   - pip
   - pip:
+      # CPU wheels, same versions as requirements/torch-cpu.txt.
+      - --extra-index-url https://download.pytorch.org/whl/cpu
+      - torch==2.15.0+cpu
+      - torchvision==0.29.2+cpu
+      - segmentation-models-pytorch==0.6.0
       # From PyPI: conda-forge's xarray-sentinel 0.9.5 imports pkg_resources, which recent
       # setuptools removed; 0.9.7 does not. Move back to conda once conda-forge catches up.
       - xarray-sentinel>=0.9.7
