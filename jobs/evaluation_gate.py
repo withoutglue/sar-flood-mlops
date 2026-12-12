@@ -3,8 +3,11 @@
     evaluation_gate.py CATALOG SCHEMA MODEL_NAME GATE_CONFIG
 
 Scores the Challenger, the Champion and the Baseline (the version pinned in GATE_CONFIG) per
-Chip on the gated splits of the Challenger's Dataset version. Every Chip goes whole through
-each model's pyfunc, so all three see the same input. Logs the inputs, the per-Chip scores,
+Chip on the gated splits of the Challenger's Dataset version. Refuses when the Champion's
+Dataset version puts different Chips in those splits. Each Chip is cut into the Patch windows
+of the Challenger's Dataset version, in sigma0 dB, and every Patch goes through each model's
+pyfunc: the models see the Patch size they trained on. Patch counts are pooled per Chip, as in
+`score_chips`. Pixels without backscatter are ignored. Logs the inputs, the per-Chip scores,
 each split's CI and the decision to one MLflow run, and tags the Challenger version with the
 decision. On promotion `@previous_champion` becomes the old Champion and `@champion` the
 Challenger. `@challenger` is left where it is, so the outcome can be read either way.
@@ -12,6 +15,8 @@ Challenger. `@challenger` is left where it is, so the outcome can be read either
 
 import argparse
 from dataclasses import asdict
+from itertools import groupby
+from operator import attrgetter
 from pathlib import Path
 
 import mlflow
@@ -21,7 +26,12 @@ from mlflow import MlflowClient
 from pyspark.sql import Row, SparkSession
 
 from sarflood.data.patch_tables import PATCHES
-from sarflood.evaluate import ChipScore, ConfusionCounts, ignore_pixels_without_backscatter
+from sarflood.evaluate import (
+    ChipScore,
+    PatchPrediction,
+    ignore_pixels_without_backscatter,
+    score_chips,
+)
 from sarflood.gate import (
     GateConfig,
     GateDecision,
@@ -29,7 +39,9 @@ from sarflood.gate import (
     SplitVerdict,
     decide_gate,
     load_gate_config,
+    require_same_gated_chips,
 )
+from sarflood.preprocess.chips import Window
 from sarflood.registry import (
     CHALLENGER,
     CHAMPION,
@@ -49,20 +61,21 @@ def main() -> None:
     args = parse_args()
     spark = SparkSession.builder.getOrCreate()
     config = load_gate_config(args.gate_config)
-    uc_schema = UcSchema(catalog=args.catalog, name=args.schema)
+    tables = GateTables(spark, UcSchema(catalog=args.catalog, name=args.schema))
     use_databricks_mlflow(spark)
-    model_name = uc_schema.table_full_name(args.model_name)
+    model_name = tables.uc_schema.table_full_name(args.model_name)
     client = MlflowClient()
     versions = gate_versions(client, model_name, config)
-    dataset_version = version_lineage(model_name, versions[CHALLENGER]).dataset_version
+    dataset_versions = model_dataset_versions(model_name, versions)
+    tables.require_same_gated_chips(dataset_versions, config)
 
-    chips = gated_chips(spark, uc_schema, dataset_version, config)
-    print(f"{model_name} {versions}: {len(chips)} Chip(s) on {list(config.splits)}")
-    scores = score_versions(model_name, versions, chips)
+    patches = tables.gated_patches(dataset_versions[CHALLENGER], config)
+    print(f"{model_name} {versions}: {len(patches)} Patch(es) on {list(config.splits)}")
+    scores = score_versions(model_name, versions, patches)
     decision = decide_gate(gate_scores(scores), config)
     print_decision(decision)
     with mlflow.start_run(run_name=f"gate-v{versions[CHALLENGER]}"):
-        log_gate_inputs(config, versions, dataset_version, scores)
+        log_gate_inputs(config, versions, dataset_versions, scores)
         log_decision(decision)
         if decision.promote:
             promote(client, model_name, versions)
@@ -102,24 +115,56 @@ def gate_versions(client: MlflowClient, model_name: str, config: GateConfig) -> 
     return versions
 
 
-def gated_chips(
-    spark: SparkSession, uc_schema: UcSchema, dataset_version: str, config: GateConfig
-) -> list[Row]:
-    """Chip GeoTIFFs of the gated splits. `patches` holds Patch arrays, so paths come from
-    `chips`."""
-    patches = uc_schema.table_full_name(PATCHES.name)
-    chips = uc_schema.table_full_name(CHIPS_TABLE)
-    split_params = {f"split{i}": split for i, split in enumerate(config.splits)}
-    query = (
-        f"SELECT DISTINCT p.chip_id, p.split, c.s1_path, c.label_path FROM {patches} p "
-        f"JOIN {chips} c USING (chip_id) WHERE p.dataset_version = :dataset_version "
-        f"AND p.split IN ({', '.join(':' + name for name in split_params)}) ORDER BY p.chip_id"
-    )
-    return spark.sql(query, args={"dataset_version": dataset_version, **split_params}).collect()
+def model_dataset_versions(model_name: str, versions: dict[str, str]) -> dict[str, str]:
+    """The Dataset version each of the Challenger and the Champion was trained on."""
+    return {
+        role: version_lineage(model_name, versions[role]).dataset_version
+        for role in (CHALLENGER, CHAMPION)
+    }
+
+
+class GateTables:
+    """Reads the Patch windows and Chip splits of Dataset versions from UC tables."""
+
+    def __init__(self, spark: SparkSession, uc_schema: UcSchema) -> None:
+        self._spark = spark
+        self.uc_schema = uc_schema
+
+    def require_same_gated_chips(
+        self, dataset_versions: dict[str, str], config: GateConfig
+    ) -> None:
+        """Refuse when the Challenger's and Champion's Dataset versions gate different Chips."""
+        challenger, champion = dataset_versions[CHALLENGER], dataset_versions[CHAMPION]
+        if challenger != champion:
+            require_same_gated_chips(
+                self.chip_splits(challenger), self.chip_splits(champion), config.splits
+            )
+
+    def chip_splits(self, dataset_version: str) -> dict[str, str]:
+        patches = self.uc_schema.table_full_name(PATCHES.name)
+        query = f"SELECT DISTINCT chip_id, split FROM {patches} WHERE dataset_version = :version"
+        rows = self._spark.sql(query, args={"version": dataset_version}).collect()
+        return {row.chip_id: row.split for row in rows}
+
+    def gated_patches(self, dataset_version: str, config: GateConfig) -> list[Row]:
+        """One row per Patch of the gated splits, with its Chip's GeoTIFF paths (`patches`
+        holds Chip-path arrays, the pyfunc takes dB), grouped by Chip."""
+        patches = self.uc_schema.table_full_name(PATCHES.name)
+        chips = self.uc_schema.table_full_name(CHIPS_TABLE)
+        split_params = {f"split{i}": split for i, split in enumerate(config.splits)}
+        query = (
+            f"SELECT p.chip_id, p.split, p.row_off, p.col_off, p.patch_size, c.s1_path, "
+            f"c.label_path FROM {patches} p JOIN {chips} c USING (chip_id) "
+            "WHERE p.dataset_version = :dataset_version "
+            f"AND p.split IN ({', '.join(':' + name for name in split_params)}) "
+            "ORDER BY p.chip_id, p.row_off, p.col_off"
+        )
+        params = {"dataset_version": dataset_version, **split_params}
+        return self._spark.sql(query, args=params).collect()
 
 
 def score_versions(
-    model_name: str, versions: dict[str, str], chips: list[Row]
+    model_name: str, versions: dict[str, str], patches: list[Row]
 ) -> dict[str, list[ChipScore]]:
     """Per-Chip scores per role. A version in two roles (Champion = Baseline) is scored once."""
     models = {
@@ -127,25 +172,37 @@ def score_versions(
         for version in set(versions.values())
     }
     by_version: dict[str, list[ChipScore]] = {version: [] for version in models}
-    for chip in chips:
-        backscatter, label = read_chip(chip)
+    for _, chip_rows in groupby(patches, key=attrgetter("chip_id")):
+        backscatter, labels, chip = chip_patches(list(chip_rows))
         for version, model in models.items():
-            water_mask = np.asarray(model.predict(backscatter))[0]
-            counts = ConfusionCounts.of(water_mask, label)
-            by_version[version].append(ChipScore(chip.chip_id, chip.split, counts))
+            water_masks = np.asarray(model.predict(backscatter))
+            predictions = (
+                PatchPrediction(chip.chip_id, chip.split, water_mask, label)
+                for water_mask, label in zip(water_masks, labels, strict=True)
+            )
+            by_version[version].extend(score_chips(predictions))
     return {role: by_version[version] for role, version in versions.items()}
 
 
+def chip_patches(rows: list[Row]) -> tuple[np.ndarray, list[np.ndarray], Row]:
+    """One Chip's Patches: (patches, 2, size, size) float32 dB, their labels and the Chip row."""
+    chip = rows[0]
+    db, label = read_chip(chip)
+    windows = [Window(row.row_off, row.col_off, row.patch_size) for row in rows]
+    backscatter = np.stack([db[(slice(None), *window.slices)] for window in windows])
+    return backscatter, [label[window.slices] for window in windows], chip
+
+
 def read_chip(chip: Row) -> tuple[np.ndarray, np.ndarray]:
-    """(1, 2, rows, cols) float32 sigma0 dB and the (rows, cols) int16 hand label, with
+    """(2, rows, cols) float32 sigma0 dB and the (rows, cols) int16 hand label, with
     pixels without backscatter ignored as in the Patches."""
     with rasterio.open(chip.s1_path) as dataset:
-        backscatter = dataset.read().astype(np.float32)[np.newaxis]
+        db = dataset.read().astype(np.float32)
     with rasterio.open(chip.label_path) as dataset:
         label = dataset.read(1).astype(np.int16)
-    if label.shape != backscatter.shape[2:]:
-        raise ValueError(f"{chip.chip_id}: label {label.shape} != Chip {backscatter.shape[2:]}")
-    return backscatter, ignore_pixels_without_backscatter(label, backscatter[0])
+    if label.shape != db.shape[1:]:
+        raise ValueError(f"{chip.chip_id}: label {label.shape} != Chip {db.shape[1:]}")
+    return db, ignore_pixels_without_backscatter(label, db)
 
 
 def print_decision(decision: GateDecision) -> None:
@@ -169,11 +226,12 @@ def gate_scores(scores: dict[str, list[ChipScore]]) -> GateScores:
 def log_gate_inputs(
     config: GateConfig,
     versions: dict[str, str],
-    dataset_version: str,
+    dataset_versions: dict[str, str],
     scores: dict[str, list[ChipScore]],
 ) -> None:
-    """The versions, the config, the Dataset version and every per-Chip score."""
-    mlflow.set_tag("dataset_version", dataset_version)
+    """The versions, the config, the Dataset versions and every per-Chip score."""
+    mlflow.set_tag("dataset_version", dataset_versions[CHALLENGER])
+    mlflow.log_params({f"{role}_dataset_version": v for role, v in dataset_versions.items()})
     mlflow.log_params({f"{role}_version": version for role, version in versions.items()})
     mlflow.log_params({f"gate_{key}": value for key, value in asdict(config).items()})
     mlflow.log_dict(asdict(config), "gate/config.json")

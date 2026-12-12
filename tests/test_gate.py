@@ -3,7 +3,13 @@ from pathlib import Path
 import pytest
 
 from sarflood.evaluate import ChipScore, ConfusionCounts
-from sarflood.gate import GateConfig, GateScores, decide_gate, load_gate_config
+from sarflood.gate import (
+    GateConfig,
+    GateScores,
+    decide_gate,
+    load_gate_config,
+    require_same_gated_chips,
+)
 
 REPO_CONFIG = Path(__file__).parents[1] / "configs" / "gate.yaml"
 
@@ -136,6 +142,26 @@ class TestDecideGate:
             GateConfig(**{**CONFIG.__dict__, "splits": ("bolivia",)}),
         )
         assert 150 < decision.verdict("bolivia").undefined_resamples < 350
+
+
+CHIP_SPLITS = {"Bolivia_1": "bolivia", "India_2": "test", "Ghana_3": "train", "Spain_4": "val"}
+
+
+class TestRequireSameGatedChips:
+    def test_accepts_versions_that_differ_only_outside_the_gated_splits(self):
+        # A new Dataset version with a released Label batch in train (ticket 15).
+        retrained = {**CHIP_SPLITS, "Mekong_5": "train"}
+        require_same_gated_chips(CHIP_SPLITS, retrained, CONFIG.splits)
+
+    def test_refuses_a_gated_chip_that_the_other_version_trains_on(self):
+        leaked = {**CHIP_SPLITS, "India_2": "train"}
+        with pytest.raises(ValueError, match="India_2"):
+            require_same_gated_chips(CHIP_SPLITS, leaked, CONFIG.splits)
+
+    def test_refuses_a_chip_that_moved_between_gated_splits(self):
+        moved = {**CHIP_SPLITS, "Bolivia_1": "test"}
+        with pytest.raises(ValueError, match="Bolivia_1"):
+            require_same_gated_chips(CHIP_SPLITS, moved, CONFIG.splits)
 
 
 class TestGateConfig:

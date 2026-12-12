@@ -81,6 +81,24 @@ class GateDecision:
         return next(verdict for verdict in self.verdicts if verdict.split == split)
 
 
+def require_same_gated_chips(
+    challenger_splits: dict[str, str], champion_splits: dict[str, str], gated: tuple[str, ...]
+) -> None:
+    """Refuse when the two models' Dataset versions put different Chips in the gated splits.
+
+    Arguments map chip_id to split. The versions may differ elsewhere (a released Label batch
+    adds train Chips), but a gated Chip must be gated in both, in the same split, so neither
+    model trained or selected on it.
+    """
+    challenger, champion = (
+        {(chip, split) for chip, split in splits.items() if split in gated}
+        for splits in (challenger_splits, champion_splits)
+    )
+    differing = sorted({chip for chip, _ in challenger ^ champion})
+    if differing:
+        raise ValueError(f"gated Chips differ between the Dataset versions: {differing}")
+
+
 def decide_gate(scores: GateScores, config: GateConfig) -> GateDecision:
     rng = np.random.default_rng(config.seed)
     return GateDecision([_split_verdict(scores, split, config, rng) for split in config.splits])
