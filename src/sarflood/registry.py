@@ -9,6 +9,8 @@ from sarflood.infer import ChampionLineage
 from sarflood.preprocess.chips import ChipPathConfig
 
 CHAMPION = "champion"
+CHALLENGER = "challenger"
+PREVIOUS_CHAMPION = "previous_champion"
 
 
 def champion_lineage(model_name: str) -> ChampionLineage:
@@ -33,3 +35,27 @@ def drift_inputs(model_name: str, version: str) -> tuple[BackscatterHistogram, C
     reference = mlflow.artifacts.load_dict(f"runs:/{run_id}/{DRIFT_REFERENCE_ARTIFACT}")
     model = mlflow.pyfunc.load_model(f"models:/{model_name}/{version}")
     return BackscatterHistogram.from_dict(reference), model.unwrap_python_model().chip_path
+
+
+def promote_challenger(
+    client: MlflowClient, model_name: str, version: str, scored_champion: str
+) -> None:
+    """Make `version` the Champion and keep the old Champion as the Previous champion.
+
+    `scored_champion` is the Champion version the gate compared against. Refuses when there
+    is no Champion, when `@champion` has moved since the gate scored it, or when `version`
+    already is the Champion, so a rerun cannot wipe the rollback target.
+    """
+    aliases = client.get_registered_model(model_name).aliases
+    if CHAMPION not in aliases:
+        raise ValueError(f"{model_name} has no @{CHAMPION}; the gate needs one to compare with")
+    current_champion = str(aliases[CHAMPION])
+    if current_champion == version:
+        raise ValueError(f"{model_name} v{version} is already @{CHAMPION}")
+    if current_champion != scored_champion:
+        raise ValueError(
+            f"{model_name} @{CHAMPION} is v{current_champion}, but the gate scored "
+            f"v{scored_champion}; rerun the gate"
+        )
+    client.set_registered_model_alias(model_name, PREVIOUS_CHAMPION, current_champion)
+    client.set_registered_model_alias(model_name, CHAMPION, version)

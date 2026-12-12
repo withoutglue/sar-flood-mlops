@@ -179,6 +179,47 @@ resources:
               - rasterio==1.4.4
               # Skinny: no server deps, so the preinstalled numpy/pandas stay as they are.
               - mlflow-skinny==3.18.0
+    evaluation_gate:
+      name: sarflood-evaluation-gate
+      tasks:
+        - task_key: evaluation_gate
+          spark_python_task:
+            python_file: ./jobs/evaluation_gate.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "water_mask"
+              - "${workspace.file_path}/configs/gate.yaml"
+          environment_key: sarflood_mlflow
+          timeout_seconds: 3600
+      environments:
+        - environment_key: sarflood_mlflow
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+              # Keep in step with train_baseline: loads the models logged with these.
+              - rasterio==1.4.4
+              - mlflow-skinny==3.18.0
+              - pyyaml==6.0.4
+    register_dummy_challenger:
+      name: sarflood-register-dummy-challenger
+      tasks:
+        - task_key: register_dummy_challenger
+          spark_python_task:
+            python_file: ./jobs/register_dummy_challenger.py
+            parameters: ["${var.catalog}", "${var.schema}", "water_mask"]
+          environment_key: sarflood_mlflow
+          timeout_seconds: 1800
+      environments:
+        - environment_key: sarflood_mlflow
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+              # Keep in step with train_baseline: logs a pyfunc the same way.
+              - rasterio==1.4.4
+              - mlflow-skinny==3.18.0
     batch_inference:
       name: sarflood-batch-inference
       # Development mode pauses this schedule; prod runs it. Run by hand with `bundle run`.

@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from sarflood.evaluate import ConfusionCounts
+from sarflood.evaluate import ConfusionCounts, ignore_pixels_without_backscatter
 
 # label: 1 water, 0 dry, -1 ignore. prediction: 1 water, 0 dry.
 LABEL = np.array([[1, 1, 1, 0], [0, 0, -1, -1]], dtype=np.int16)
@@ -36,3 +36,13 @@ class TestConfusionCounts:
     def test_rejects_shape_mismatch(self):
         with pytest.raises(ValueError, match="shape"):
             ConfusionCounts.of(PREDICTION, LABEL[:, :2])
+
+
+class TestIgnorePixelsWithoutBackscatter:
+    def test_labelled_pixels_without_backscatter_become_ignored(self):
+        label = np.array([[1, 0], [1, -1]], dtype=np.int16)
+        db = np.full((2, 2, 2), -15.0, dtype=np.float32)
+        db[0, 0, 0] = np.nan  # VV missing on a water pixel
+        db[1, 1, 0] = np.nan  # VH missing on a water pixel
+        expected = np.array([[-1, 0], [-1, -1]], dtype=np.int16)
+        np.testing.assert_array_equal(ignore_pixels_without_backscatter(label, db), expected)

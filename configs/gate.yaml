@@ -1,0 +1,18 @@
+# Evaluation gate thresholds. Fixed 2026-12-12, before the first real gate run: changing them
+# after seeing a Challenger's scores would let the gate be tuned to pass it. Every gate run
+# logs these values to MLflow with its decision.
+
+# Splits the Challenger must pass, each with its own paired bootstrap. The Bolivia set (15
+# Chips) has little power, so "not promoted" means no evidence of improvement.
+splits: [bolivia, test]
+
+# Paired bootstrap over Chips of the pooled IoU difference, Challenger minus Champion.
+# A split passes when the lower CI bound is above the margin and the Challenger's pooled IoU
+# is above the Baseline's.
+bootstrap_resamples: 1000
+confidence: 0.95
+margin: 0.0
+seed: 0
+
+# The Otsu Baseline: water_mask v1 (ticket 03, MLflow run d031a368bb444e309b63da29bf5c0031).
+baseline_version: "1"

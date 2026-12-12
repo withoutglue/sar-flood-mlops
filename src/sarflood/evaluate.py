@@ -62,6 +62,13 @@ class ConfusionCounts:
         return {"iou": self.iou, "f1": self.f1, "precision": self.precision, "recall": self.recall}
 
 
+def ignore_pixels_without_backscatter(label: np.ndarray, db: np.ndarray) -> np.ndarray:
+    """The (rows, cols) label with -1 wherever any channel of the (2, rows, cols) dB array has
+    no data: the rule `cut_patches` applies, so whole-Chip scores match Patch scores."""
+    has_backscatter = np.isfinite(db).all(axis=0)
+    return np.where(has_backscatter, label, LABEL_NO_DATA).astype(np.int16)
+
+
 @dataclass(frozen=True)
 class PatchPrediction:
     chip_id: str
