@@ -72,6 +72,16 @@ def scenes_to_predict(landing_files: Iterable[Path], processed_scene_ids: set[st
     )
 
 
+def scenes_to_rerun(
+    rolled_back_predictions: Iterable[tuple[str, str]], processed_scene_ids: set[str]
+) -> list[Path]:
+    """Scenes a rolled-back version predicted, given as (scene_id, scene_path) from their
+    summary rows, that the current Champion has not processed, sorted by path."""
+    return sorted(
+        {Path(path) for scene, path in rolled_back_predictions if scene not in processed_scene_ids}
+    )
+
+
 def predict_scene(
     predict: Predictor, scene: Scene, tile_size: int = TILE_SIZE, batch_size: int = BATCH_SIZE
 ) -> np.ndarray:

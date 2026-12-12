@@ -1,5 +1,8 @@
 """What batch inference and monitoring read from a registered model version in UC."""
 
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
 import mlflow
 from mlflow import MlflowClient
 
@@ -11,6 +14,8 @@ from sarflood.preprocess.chips import ChipPathConfig
 CHAMPION = "champion"
 CHALLENGER = "challenger"
 PREVIOUS_CHAMPION = "previous_champion"
+ROLLED_BACK_TO_TAG = "rolled_back_to"  # on a version taken off @champion: the version restored
+ROLLED_BACK_AT_TAG = "rolled_back_at"
 
 
 def champion_lineage(model_name: str) -> ChampionLineage:
@@ -59,3 +64,59 @@ def promote_challenger(
         )
     client.set_registered_model_alias(model_name, PREVIOUS_CHAMPION, current_champion)
     client.set_registered_model_alias(model_name, CHAMPION, version)
+
+
+@dataclass(frozen=True)
+class Rollback:
+    rolled_back: str  # the version taken off @champion
+    restored: str  # the Previous champion, @champion again
+
+
+def roll_back_champion(client: MlflowClient, model_name: str) -> Rollback:
+    """Make the Previous champion the Champion again and delete @previous_champion.
+
+    The rolled-back version is tagged first, so the re-run of its Scenes can find it even if
+    this stops halfway. Deleting @previous_champion makes a second run refuse rather than
+    roll forward to the version just taken off. A run that stopped after moving @champion is
+    finished on rerun, so a job repair can go on to the re-run task.
+    """
+    aliases = client.get_registered_model(model_name).aliases
+    for alias in (CHAMPION, PREVIOUS_CHAMPION):
+        if alias not in aliases:
+            raise ValueError(f"{model_name} has no @{alias}; nothing to roll back")
+    current, restored = str(aliases[CHAMPION]), str(aliases[PREVIOUS_CHAMPION])
+    if current == restored:
+        return _finish_stopped_rollback(client, model_name, restored)
+    client.set_model_version_tag(model_name, current, ROLLED_BACK_TO_TAG, restored)
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    client.set_model_version_tag(model_name, current, ROLLED_BACK_AT_TAG, now)
+    client.set_registered_model_alias(model_name, CHAMPION, restored)
+    client.delete_registered_model_alias(model_name, PREVIOUS_CHAMPION)
+    return Rollback(rolled_back=current, restored=restored)
+
+
+def _finish_stopped_rollback(client: MlflowClient, model_name: str, restored: str) -> Rollback:
+    """@champion already is @previous_champion: delete the alias if a version was tagged as
+    rolled back to it, else refuse, as the registry is in a state no rollback leaves."""
+    tagged = [
+        version
+        for version in rolled_back_versions(client, model_name)
+        if client.get_model_version(model_name, version).tags[ROLLED_BACK_TO_TAG] == restored
+    ]
+    if not tagged:
+        raise ValueError(
+            f"{model_name} v{restored} already is @{CHAMPION} and @{PREVIOUS_CHAMPION}, and no "
+            f"version is tagged {ROLLED_BACK_TO_TAG}={restored}; fix the aliases by hand"
+        )
+    client.delete_registered_model_alias(model_name, PREVIOUS_CHAMPION)
+    return Rollback(rolled_back=max(tagged, key=int), restored=restored)
+
+
+def rolled_back_versions(client: MlflowClient, model_name: str) -> set[str]:
+    """Every version a rollback has taken off @champion."""
+    versions = client.search_model_versions(f"name='{model_name}'")
+    return {
+        str(v.version)
+        for v in versions
+        if ROLLED_BACK_TO_TAG in client.get_model_version(model_name, str(v.version)).tags
+    }

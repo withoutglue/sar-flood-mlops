@@ -1,6 +1,6 @@
 """Bundle job: predict every new Scene in `landing/` with the Champion.
 
-    batch_inference.py CATALOG SCHEMA MODEL_NAME
+    batch_inference.py CATALOG SCHEMA MODEL_NAME [--rerun-rolled-back]
 
 For each GeoTIFF in the `landing` Volume that the current Champion has not processed: check
 the inference input contract, cut it into Tiles, predict, write the stitched Water mask to the
@@ -9,6 +9,14 @@ after each Scene, so a run that stops halfway keeps what it finished.
 
 A file that breaks the contract is not predicted. The other Scenes still run, then the job
 fails and names the rejected files, so a bad upload is seen and not skipped silently.
+
+With `--rerun-rolled-back` (the `rollback` job) the Scenes come from the `scene_predictions`
+rows of every version a rollback took off @champion, not from `landing/`: the ones the
+current Champion has not processed are predicted again from their recorded `scene_path`.
+A crashed re-run resumes by repairing the job run; already re-predicted Scenes are skipped.
+The scheduled run would also redo the rolled-back Scenes still in `landing/`; the re-run
+covers the ones no longer there and does not wait for the schedule. Do not let the two
+overlap: both would predict the same Scene with the Champion and append duplicate rows.
 """
 
 import argparse
@@ -19,6 +27,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 import mlflow
+from mlflow import MlflowClient
 from pyspark.sql import SparkSession
 
 from sarflood.infer import (
@@ -28,10 +37,11 @@ from sarflood.infer import (
     predict_scene,
     prediction_record,
     scenes_to_predict,
+    scenes_to_rerun,
     water_mask_path,
     write_water_mask,
 )
-from sarflood.registry import CHAMPION, champion_lineage
+from sarflood.registry import CHAMPION, champion_lineage, rolled_back_versions
 from sarflood.scene import SceneContractError, read_scene
 from sarflood.spark_schema import ddl_for
 from sarflood.storage import UcSchema, Volume
@@ -46,12 +56,31 @@ def main() -> None:
 
     mlflow.set_registry_uri("databricks-uc")
     lineage = champion_lineage(uc_schema.table_full_name(args.model_name))
-    landing = uc_schema.volume_path(Volume.LANDING).iterdir()
-    pending = scenes_to_predict(landing, table.processed_scene_ids(lineage))
-    print(f"@{CHAMPION} = v{lineage.model_version}: {len(pending)} new Scene(s) in landing/")
+    processed = table.processed_scene_ids(lineage)
+    if args.rerun_rolled_back:
+        pending = rolled_back_scenes(table, lineage, processed)
+    else:
+        landing = uc_schema.volume_path(Volume.LANDING).iterdir()
+        pending = scenes_to_predict(landing, processed)
+        print(f"@{CHAMPION} = v{lineage.model_version}: {len(pending)} new Scene(s) in landing/")
     if pending:
         predictor = ScenePredictor(lineage, uc_schema.volume_path(Volume.PREDICTIONS))
         predict_pending(pending, predictor, table)
+
+
+def rolled_back_scenes(
+    table: "PredictionsTable", lineage: ChampionLineage, processed: set[str]
+) -> list[Path]:
+    """Scenes predicted by rolled-back versions that the current Champion has not processed."""
+    # A swap that stopped after tagging can leave the Champion itself tagged: nothing to redo.
+    versions = rolled_back_versions(MlflowClient(), lineage.model_name) - {lineage.model_version}
+    predictions = [p for v in sorted(versions) for p in table.scenes_of(lineage.model_name, v)]
+    pending = scenes_to_rerun(predictions, processed)
+    print(
+        f"@{CHAMPION} = v{lineage.model_version}: {len(pending)} Scene(s) to re-run, predicted "
+        f"by rolled-back version(s) {sorted(versions)}"
+    )
+    return pending
 
 
 def predict_pending(
@@ -72,7 +101,7 @@ def predict_pending(
             f"valid {record.valid_fraction:.3f} -> {record.water_mask_path}"
         )
     if rejected:
-        raise RuntimeError(f"{len(rejected)} file(s) in landing/ are not Scenes: {rejected}")
+        raise RuntimeError(f"{len(rejected)} file(s) are not readable Scenes: {rejected}")
 
 
 def parse_args() -> argparse.Namespace:
@@ -80,6 +109,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("catalog")
     parser.add_argument("schema")
     parser.add_argument("model_name", help="UC model name inside CATALOG.SCHEMA")
+    parser.add_argument(
+        "--rerun-rolled-back",
+        action="store_true",
+        help="re-predict the Scenes of rolled-back versions instead of reading landing/",
+    )
     return parser.parse_args()
 
 
@@ -101,6 +135,15 @@ class PredictionsTable:
         )
         params = {"model_name": lineage.model_name, "model_version": lineage.model_version}
         return {row.scene_id for row in self._spark.sql(query, args=params).collect()}
+
+    def scenes_of(self, model_name: str, model_version: str) -> list[tuple[str, str]]:
+        """(scene_id, scene_path) of every Scene one model version predicted."""
+        query = (
+            f"SELECT DISTINCT scene_id, scene_path FROM {self._full_name} "
+            "WHERE model_name = :model_name AND model_version = :model_version"
+        )
+        params = {"model_name": model_name, "model_version": model_version}
+        return [(r.scene_id, r.scene_path) for r in self._spark.sql(query, args=params).collect()]
 
     def append(self, record: ScenePredictionRecord) -> None:
         frame = self._spark.createDataFrame([asdict(record)], ddl_for(ScenePredictionRecord))

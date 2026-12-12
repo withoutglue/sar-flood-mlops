@@ -11,6 +11,7 @@ from sarflood.infer import (
     predict_scene,
     prediction_record,
     scenes_to_predict,
+    scenes_to_rerun,
     water_mask_path,
     write_water_mask,
 )
@@ -134,4 +135,23 @@ class TestScenesToPredict:
         assert scenes_to_predict(landing, processed_scene_ids=set()) == [
             Path("/landing/a.tif"),
             Path("/landing/b.TIFF"),
+        ]
+
+
+class TestScenesToRerun:
+    def test_rolled_back_scenes_without_a_row_from_the_restored_version(self):
+        rolled_back_predictions = [
+            ("b", "/landing/b.tif"),
+            ("a", "/landing/a.tif"),
+            ("c", "/landing/c.tif"),
+        ]
+        assert scenes_to_rerun(rolled_back_predictions, processed_scene_ids={"c"}) == [
+            Path("/landing/a.tif"),
+            Path("/landing/b.tif"),
+        ]
+
+    def test_a_scene_predicted_by_two_rolled_back_versions_is_rerun_once(self):
+        rolled_back_predictions = [("a", "/landing/a.tif"), ("a", "/landing/a.tif")]
+        assert scenes_to_rerun(rolled_back_predictions, processed_scene_ids=set()) == [
+            Path("/landing/a.tif")
         ]
