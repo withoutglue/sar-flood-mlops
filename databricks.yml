@@ -207,6 +207,20 @@ resources:
               - "${workspace.file_path}/configs/monitoring.yaml"
           environment_key: sarflood_mlflow
           timeout_seconds: 1800
+        - task_key: flood_extent
+          depends_on:
+            - task_key: batch_inference
+          # Like monitor_drift: Scenes predicted in a run that rejected a file still get one.
+          run_if: ALL_DONE
+          spark_python_task:
+            python_file: ./jobs/flood_extent.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "${workspace.file_path}/configs/flood_extent.yaml"
+          environment_key: sarflood_mlflow
+          # The first run downloads JRC tiles and covers every Scene predicted so far.
+          timeout_seconds: 3600
       environments:
         - environment_key: sarflood_mlflow
           spec:

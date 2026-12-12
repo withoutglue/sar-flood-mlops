@@ -1,0 +1,15 @@
+# Flood extent = Water mask minus Permanent water (ADR 0001). Every scene_flood_extent row
+# records the settings it was made with; changing them here makes the flood_extent task
+# derive every Scene again under the new settings, and never rewrites old rows.
+
+permanent_water:
+  # JRC Global Surface Water v1.4 (1984-2021) occurrence: the share of observed months with
+  # water, 0-100. A pixel at or above this is Permanent water, so seasonal water counts as
+  # flood. Sea (255 in GSW) is always Permanent water.
+  min_occurrence: 50
+
+polygons:
+  # Flood regions smaller than this (4-connected Scene pixels, 10 m) are dropped before
+  # polygons are made, and are not counted in the flood area. Scene pixels are a fixed size
+  # in degrees, so 50 px is 0.5 ha at the equator and about 0.38 ha at 40 degrees latitude.
+  min_mapping_unit_px: 50
