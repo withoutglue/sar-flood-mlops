@@ -5,13 +5,21 @@ params, train loss and val IoU per epoch, the selected epoch, per-Chip scores of
 model on val, the Bolivia set and the Test split, the Drift reference, sample prediction
 images of val Patches and the pyfunc (Chip path inside, signature). Selection uses val only;
 the Bolivia and Test scores are reported, as for the Baseline, and judged by the gate.
+
+A sweep variant (Ablation sweep) is logged the same way, tagged with its sweep and variant index,
+and not registered: `select_sweep_challenger` later registers the variant with the best val
+pooled IoU and sets it as `@challenger`.
 """
 
+import math
 from collections.abc import Iterator
+from dataclasses import dataclass
 
 import mlflow
 import numpy as np
 from mlflow import MlflowClient
+from mlflow.entities import Run
+from mlflow.models.model import ModelInfo
 
 from sarflood.data.dataset_folder import DatasetFolder, ManifestPatch
 from sarflood.data.splits import PatchSplit
@@ -23,17 +31,36 @@ from sarflood.models.unet import UNetSegmenter
 from sarflood.preprocess.chips import CHANNELS, LABEL_NO_DATA, LABEL_WATER
 from sarflood.registry import CHALLENGER
 from sarflood.run_logging import log_dataset, log_scores
+from sarflood.sweep import SweepConfig, SweepVariant
 from sarflood.train import TrainConfig, train_unet
 
 SCORED_SPLITS = (PatchSplit.VAL, PatchSplit.BOLIVIA, PatchSplit.TEST)
 SIGNATURE_SAMPLE = np.full((1, len(CHANNELS), 64, 64), -15.0, dtype=np.float32)  # dB
 VH = CHANNELS.index("vh")
 GREY = 128
+SWEEP_TAG = "sweep"
+SWEEP_VARIANT_TAG = "sweep_variant"
+MODEL_URI_TAG = "model_uri"  # the run's logged pyfunc, registered if the variant is selected
+SELECTION_METRIC = "val_iou"
 
 
 def train_challenger(folder: DatasetFolder, config: TrainConfig, model_name: str) -> str:
     """Train, log and register one U-Net; set it as `@challenger`. Returns its version."""
-    with mlflow.start_run(run_name=f"unet-{config.unet.encoder}-{folder.manifest.name}"):
+    logged = train_and_log(folder, config, tags={})
+    return register_challenger(logged.model_uri, model_name)
+
+
+def train_sweep_variant(folder: DatasetFolder, variant: SweepVariant, sweep_name: str) -> str:
+    """Train and log one sweep variant without registering it. Returns its run ID."""
+    tags = {SWEEP_TAG: sweep_name, SWEEP_VARIANT_TAG: str(variant.index)}
+    return train_and_log(folder, variant.config, tags).run_id
+
+
+def train_and_log(folder: DatasetFolder, config: TrainConfig, tags: dict[str, str]) -> ModelInfo:
+    """One MLflow run: train, score and log the U-Net (unregistered)."""
+    channels = "+".join(config.unet.channels)
+    with mlflow.start_run(run_name=f"unet-{config.unet.encoder}-{channels}-{folder.manifest.name}"):
+        mlflow.set_tags(tags)
         log_dataset(folder.manifest)
         mlflow.log_params({**config.params(), "patch_size": folder.patch_size})
         trained = train_unet(folder, config, log_epoch)
@@ -43,13 +70,97 @@ def train_challenger(folder: DatasetFolder, config: TrainConfig, model_name: str
         mlflow.log_dict(drift_reference.to_dict(), DRIFT_REFERENCE_ARTIFACT)
         log_sample_images(trained.segmenter, folder, config.sample_images)
         model = WaterMaskModel(trained.segmenter, folder.chip_path)
-        info = mlflow.pyfunc.log_model(
-            name="model", registered_model_name=model_name, **pyfunc_spec(model, SIGNATURE_SAMPLE)
-        )
-    version = info.registered_model_version
+        info = mlflow.pyfunc.log_model(name="model", **pyfunc_spec(model, SIGNATURE_SAMPLE))
+        mlflow.set_tag(MODEL_URI_TAG, info.model_uri)
+    print(f"best epoch {trained.best_epoch}; model logged at {info.model_uri}")
+    return info
+
+
+def register_challenger(model_uri: str, model_name: str) -> str:
+    version = mlflow.register_model(model_uri, model_name).version
     MlflowClient().set_registered_model_alias(model_name, CHALLENGER, version)
-    print(f"{model_name} v{version} (best epoch {trained.best_epoch}) set as @{CHALLENGER}")
+    print(f"{model_name} v{version} set as @{CHALLENGER}")
+    return str(version)
+
+
+def select_sweep_challenger(experiment_id: str, sweep: SweepConfig, model_name: str) -> str:
+    """Register the sweep variant with the best val pooled IoU and set it as `@challenger`.
+
+    Each variant counts with its latest finished run, so a rerun replaces a run it repeats.
+    Refuses while any variant has no finished run, and when a run's encoder, channels or
+    Dataset version differ from its variant (the grid was edited under the same sweep name).
+    An undefined val IoU ranks last; a tie goes to the lower variant index.
+    """
+    runs = _variant_runs(experiment_id, sweep)
+    for run in runs:
+        print(f"variant {run.variant}: {run.name} {SELECTION_METRIC} {run.val_iou:.4f}")
+    best = max(runs, key=lambda run: _ranked(run.val_iou))
+    print(f"selected variant {best.variant} (run {best.run_id})")
+    version = register_challenger(best.model_uri, model_name)
+    client = MlflowClient()
+    client.set_model_version_tag(model_name, version, SWEEP_TAG, sweep.name)
+    client.set_model_version_tag(model_name, version, SWEEP_VARIANT_TAG, str(best.variant))
     return version
+
+
+@dataclass(frozen=True)
+class _VariantRun:
+    variant: int
+    run_id: str
+    name: str
+    val_iou: float
+    model_uri: str
+
+
+def _variant_runs(experiment_id: str, sweep: SweepConfig) -> list[_VariantRun]:
+    """The latest finished run of every variant, in variant order, checked against it."""
+    latest = _latest_finished_runs(experiment_id, sweep.name)
+    missing = [variant.index for variant in sweep.variants if variant.index not in latest]
+    if missing:
+        raise ValueError(f"sweep {sweep.name}: no finished run for variants {missing}")
+    for variant in sweep.variants:
+        _require_run_of(variant, latest[variant.index])
+    return [
+        _VariantRun(
+            variant=variant.index,
+            run_id=run.info.run_id,
+            name=run.info.run_name,
+            val_iou=run.data.metrics.get(SELECTION_METRIC, math.nan),
+            model_uri=run.data.tags[MODEL_URI_TAG],
+        )
+        for variant, run in ((v, latest[v.index]) for v in sweep.variants)
+    ]
+
+
+def _latest_finished_runs(experiment_id: str, sweep_name: str) -> dict[int, Run]:
+    runs = MlflowClient().search_runs(
+        [experiment_id],
+        filter_string=f"tags.{SWEEP_TAG} = '{sweep_name}' and attributes.status = 'FINISHED'",
+        order_by=["attributes.start_time DESC"],
+    )
+    latest: dict[int, Run] = {}
+    for run in runs:
+        latest.setdefault(int(run.data.tags[SWEEP_VARIANT_TAG]), run)
+    return latest
+
+
+def _require_run_of(variant: SweepVariant, run: Run) -> None:
+    params = variant.config.params()
+    expected = {
+        "encoder": params["encoder"],
+        "channels": params["channels"],
+        "dataset_name": variant.dataset_version_name,
+    }
+    logged = {key: run.data.params.get(key) for key in expected}
+    if logged != expected:
+        raise ValueError(
+            f"variant {variant.index}: run {run.info.run_id} has {logged}, the grid {expected}; "
+            "rename the sweep after editing its grid"
+        )
+
+
+def _ranked(value: float) -> float:
+    return -math.inf if math.isnan(value) else value
 
 
 def log_epoch(epoch: int, metrics: dict[str, float]) -> None:

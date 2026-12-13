@@ -1,4 +1,7 @@
-"""The U-Net Challenger: a ResNet18-encoder U-Net on the 2 Chip-path channels (VV, VH).
+"""The U-Net Challenger: an smp U-Net on the Chip-path channels (VV, VH, or one of them).
+
+The segmenter always takes both Chip-path channels and feeds the encoder the ones its spec
+names, so every variant has the same pyfunc input.
 
 Pickled as its spec plus a state dict, not as a torch module: loading rebuilds the network
 with no pretrained weights (the trained ones replace them), so it never downloads anything,
@@ -23,13 +26,23 @@ PREDICT_BATCH = 8
 class UNetSpec:
     encoder: str = "resnet18"
     encoder_weights: str | None = "imagenet"  # None = random init
+    channels: tuple[str, ...] = CHANNELS  # the Chip-path channels the encoder sees
+
+    def __post_init__(self) -> None:
+        unknown = set(self.channels) - set(CHANNELS)
+        if not self.channels or unknown:
+            raise ValueError(f"channels must be a non-empty subset of {CHANNELS}: {self.channels}")
+
+    @property
+    def channel_indices(self) -> list[int]:
+        return [CHANNELS.index(channel) for channel in self.channels]
 
     def build_module(self) -> torch.nn.Module:
         """One logit per pixel; downloads the encoder weights when they are set."""
         return smp.Unet(
             encoder_name=self.encoder,
             encoder_weights=self.encoder_weights,
-            in_channels=len(CHANNELS),
+            in_channels=len(self.channels),
             classes=1,
         )
 
@@ -48,16 +61,18 @@ class UNetSegmenter:
         ]
 
     def logits(self, images: torch.Tensor) -> torch.Tensor:
-        """(N, channels, rows, cols) to (N, rows, cols) water logits, for any size."""
+        """(N, 2, rows, cols) Chip-path images to (N, rows, cols) water logits, for any size."""
         rows, cols = images.shape[-2:]
         padded = torch.nn.functional.pad(
-            images, (0, _pad_to_multiple(cols), 0, _pad_to_multiple(rows)), mode="replicate"
+            images[:, self.spec.channel_indices],
+            (0, _pad_to_multiple(cols), 0, _pad_to_multiple(rows)),
+            mode="replicate",
         )
         return self.module(padded)[:, 0, :rows, :cols]
 
     @torch.no_grad()
     def predict_water(self, images: np.ndarray) -> np.ndarray:
-        """(N, channels, rows, cols) Chip-path images to (N, rows, cols) bool, True = water."""
+        """(N, 2, rows, cols) Chip-path images to (N, rows, cols) bool, True = water."""
         self.module.eval()
         tensor = torch.from_numpy(np.ascontiguousarray(images, dtype=np.float32))
         batches = [self.logits(batch) > 0 for batch in tensor.split(PREDICT_BATCH)]

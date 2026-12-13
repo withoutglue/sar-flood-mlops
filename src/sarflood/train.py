@@ -36,6 +36,7 @@ class TrainConfig:
             "loss": "masked_bce_dice",
             "encoder": self.unet.encoder,
             "encoder_weights": str(self.unet.encoder_weights),
+            "channels": "+".join(self.unet.channels),
             "epochs": self.epochs,
             "batch_size": self.batch_size,
             "learning_rate": self.learning_rate,
@@ -48,7 +49,10 @@ class TrainConfig:
 
 def load_train_config(path: Path) -> TrainConfig:
     raw = yaml.safe_load(path.read_text())
-    return TrainConfig(**{**raw, "unet": UNetSpec(**raw["unet"])})
+    unet = dict(raw["unet"])
+    if "channels" in unet:
+        unet["channels"] = tuple(unet["channels"])
+    return TrainConfig(**{**raw, "unet": UNetSpec(**unet)})
 
 
 @dataclass(frozen=True)

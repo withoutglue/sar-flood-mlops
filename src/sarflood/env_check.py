@@ -1,4 +1,4 @@
-"""Check that the Roihu container has every package and CLI the raw-GRD jobs need.
+"""Check that the Roihu container has every package and CLI the raw-GRD and training jobs need.
 
 Run inside a Slurm job: `python -m sarflood.env_check`. Exits non-zero if anything is missing.
 """
@@ -22,6 +22,11 @@ REQUIRED_MODULES = (
     "planetary_computer",
     "mlflow",
     "databricks.sdk",
+    # U-Net training (train_unet.sh, ablation_sweep.sh): versions must match
+    # requirements/torch-cpu.txt, so a model logged on Roihu loads on Databricks.
+    "torch",
+    "torchvision",
+    "segmentation_models_pytorch",
     "sarflood",  # from PYTHONPATH, not the container: code changes need no rebuild
 )
 REQUIRED_COMMANDS = (("sarsen", "--help"),)

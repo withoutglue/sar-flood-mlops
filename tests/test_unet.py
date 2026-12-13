@@ -1,5 +1,6 @@
 """The U-Net segmenter inside the logged pyfunc, saved and loaded as the gate loads it."""
 
+import copy
 import pickle
 import socket
 
@@ -68,4 +69,29 @@ def test_unpickling_needs_no_network_even_for_pretrained_specs(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
     restored = pickle.loads(data)
+    np.testing.assert_array_equal(restored.predict_water(images), segmenter.predict_water(images))
+
+
+def test_a_vv_only_model_takes_both_channels_and_ignores_vh():
+    vv_only = UNetSpec(encoder="resnet18", encoder_weights=None, channels=("vv",))
+    torch.manual_seed(0)
+    segmenter = UNetSegmenter(vv_only.build_module(), vv_only)
+    images = np.random.default_rng(3).random((2, 2, 64, 64), dtype=np.float32)
+    other_vh = images.copy()
+    other_vh[:, 1] = np.random.default_rng(4).random((2, 64, 64), dtype=np.float32)
+    np.testing.assert_array_equal(
+        segmenter.predict_water(images), segmenter.predict_water(other_vh)
+    )
+
+
+def test_a_model_pickled_before_channel_selection_loads_as_vv_and_vh():
+    segmenter = random_segmenter()
+    state = segmenter.__getstate__()
+    legacy_spec = copy.copy(state["spec"])
+    del legacy_spec.__dict__["channels"]  # as pickled before channel selection existed
+    state["spec"] = legacy_spec
+    restored = UNetSegmenter.__new__(UNetSegmenter)
+    restored.__setstate__(pickle.loads(pickle.dumps(state)))
+    assert restored.spec.channels == ("vv", "vh")
+    images = np.random.default_rng(1).random((1, 2, 64, 64), dtype=np.float32)
     np.testing.assert_array_equal(restored.predict_water(images), segmenter.predict_water(images))

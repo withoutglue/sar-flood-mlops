@@ -3,10 +3,12 @@
 import json
 
 import mlflow
+from databricks.sdk import WorkspaceClient
 
 from sarflood.data.dataset_folder import DatasetManifest
 from sarflood.evaluate import ChipScore, split_metrics
 
+EXPERIMENT_NAME = "sarflood"
 MANIFEST_COLUMNS = ("patch_id", "chip_id", "split", "row_off", "col_off")
 
 
@@ -31,3 +33,12 @@ def log_scores(scores: list[ChipScore]) -> None:
     chip_rows = [score.row() for score in scores]
     columns = {column: [row[column] for row in chip_rows] for column in chip_rows[0]}
     mlflow.log_table(columns, "chip_scores.json")
+
+
+def use_databricks_experiment() -> str:
+    """Log to Databricks MLflow and UC, in the shared experiment of the authenticated user
+    (the same one the bundle jobs use when they run as that user). Returns its ID."""
+    mlflow.set_tracking_uri("databricks")
+    mlflow.set_registry_uri("databricks-uc")
+    user = WorkspaceClient().current_user.me().user_name
+    return mlflow.set_experiment(f"/Users/{user}/{EXPERIMENT_NAME}").experiment_id

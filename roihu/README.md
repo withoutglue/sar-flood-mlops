@@ -114,3 +114,22 @@ conda-containerize update /projappl/<project>/sarflood-env --post-install <scrip
 ```
 
 Run it in `sinteractive` like the build, then rerun the check job.
+
+## Ablation sweep (ticket 13)
+
+18 variants of `configs/sweep.yaml` (Dataset version v1/v2 × encoder × channels) as one Slurm
+array; every task logs to the shared Databricks experiment without registering. Needs the
+container with torch (`env_check` lists torch, torchvision and segmentation_models_pytorch at
+the `requirements/torch-cpu.txt` versions), `SARFLOOD_PATCHES_DIR` holding `manifests/` and
+the Patch folders of v1 and v2, and Databricks auth in `~/.sarflood.env`.
+
+```bash
+source ~/.sarflood.env
+sbatch --account=<project> --partition=<partition> --array=0 slurm/ablation_sweep.sh   # timing
+sbatch --account=<project> --partition=<partition> --array=1-17 slurm/ablation_sweep.sh
+```
+
+Rerun a failed variant with `--array=<i>`; selection takes each variant's latest finished run.
+Then the `sweep_select_and_gate` bundle job registers the best on val as `@challenger` and
+gates it. The Databricks token in `~/.sarflood.env` must belong to the user the bundle jobs run
+as: both log to `/Users/<that user>/sarflood`.

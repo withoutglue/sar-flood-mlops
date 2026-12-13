@@ -1,0 +1,29 @@
+# Dataset version config: the Chip path settings and split choices behind the Patches.
+# Every value here is part of the Dataset version ID: change one and the next run writes a
+# new Dataset version. Event names are the `location` values of the `chips` table.
+#
+# Same as dataset.yaml except patch_size: the Ablation sweep's 128x128 Dataset version (v2).
+# The Patch-level min_valid_fraction threshold is kept as is, so smaller Patches near Chip
+# edges drop out at the same fraction. A test keeps the two files equal in everything else.
+
+chip_path:
+  # Per-channel clip range in sigma0 dB, then scaled to [0, 1]. Chips are already in dB.
+  vv_clip_db: [-25.0, 0.0]
+  vh_clip_db: [-30.0, -5.0]
+
+patch_size: 128
+
+# Chosen from the measured Patch valid-fraction distribution (`--measure` run). Applies to
+# train, val and label_stream; the Test split and Bolivia set keep every Patch.
+# Measured 2026-12-10 (1780 Patches): the only clear mode below 0.3 is near-empty Patches
+# (< 0.05: 47 train, 1 label_stream, 0 val); 0.05-0.3 holds ~30 more. 0.1 drops 58 Patches.
+min_valid_fraction: 0.1
+
+splits:
+  # Official train/valid Chips of these Events go to val; the rest go to train.
+  val_events: [Spain, Sri-Lanka]
+  # Held out of train/val, released later in Label batches. Two climates: tropical delta
+  # (Mekong = Cambodia) and arid (Somalia).
+  label_stream_events: [Mekong, Somalia]
+  # All NaN (Day 2 chip_checks).
+  excluded_chips: [Paraguay_34417]

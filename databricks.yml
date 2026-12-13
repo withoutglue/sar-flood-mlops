@@ -141,6 +141,11 @@ resources:
               - pyyaml==6.0.4
     build_dataset_version:
       name: sarflood-build-dataset-version
+      # Override for another Dataset version config, e.g. the Ablation sweep's 128x128 one:
+      # bundle run build_dataset_version --params dataset_config=<file_path>/configs/dataset_p128.yaml
+      parameters:
+        - name: dataset_config
+          default: "${workspace.file_path}/configs/dataset.yaml"
       tasks:
         - task_key: build_dataset_version
           spark_python_task:
@@ -148,7 +153,7 @@ resources:
             parameters:
               - "${var.catalog}"
               - "${var.schema}"
-              - "${workspace.file_path}/configs/dataset.yaml"
+              - "{{job.parameters.dataset_config}}"
           environment_key: sarflood_dataset
           timeout_seconds: 3600
         - task_key: export_dataset_manifest
@@ -265,6 +270,44 @@ resources:
               - mlflow-skinny==3.18.0
               - pyyaml==6.0.4
               # The U-Net stack: loading a U-Net pyfunc unpickles torch modules.
+              - -r ${workspace.file_path}/requirements/torch-cpu.txt
+    sweep_select_and_gate:
+      name: sarflood-sweep-select-and-gate
+      tasks:
+        # After every variant of configs/sweep.yaml has run (slurm/ablation_sweep.sh):
+        # register the best on val as @challenger, then gate it.
+        - task_key: select_sweep_challenger
+          spark_python_task:
+            python_file: ./jobs/select_sweep_challenger.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "water_mask"
+              - "${workspace.file_path}/configs/sweep.yaml"
+          environment_key: sarflood_mlflow
+          timeout_seconds: 1800
+        - task_key: evaluation_gate
+          depends_on:
+            - task_key: select_sweep_challenger
+          spark_python_task:
+            python_file: ./jobs/evaluation_gate.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "water_mask"
+              - "${workspace.file_path}/configs/gate.yaml"
+          environment_key: sarflood_mlflow
+          timeout_seconds: 3600
+      environments:
+        - environment_key: sarflood_mlflow
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+              # Same as evaluation_gate.
+              - rasterio==1.4.4
+              - mlflow-skinny==3.18.0
+              - pyyaml==6.0.4
               - -r ${workspace.file_path}/requirements/torch-cpu.txt
     register_dummy_challenger:
       name: sarflood-register-dummy-challenger

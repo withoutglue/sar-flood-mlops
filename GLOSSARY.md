@@ -108,6 +108,14 @@ _Avoid_: fallback, last model
 The decision that promotes a **Challenger** to **Champion** only when it beats both the **Champion** and the **Baseline** with enough statistical evidence.
 _Avoid_: promotion check, validation
 
+**Ablation sweep**:
+A named grid of U-Net training **Sweep variants** over **Dataset version** (one **Patch** size each), encoder and input channels. Its variant with the best val pooled IoU becomes the **Challenger**.
+_Avoid_: hyperparameter search, experiment
+
+**Sweep variant**:
+One combination of an **Ablation sweep**'s grid, numbered in grid order so a Slurm array index names it. Logged as an MLflow run but not registered.
+_Avoid_: trial, config
+
 **Drift reference**:
 The backscatter distribution of a **Champion**'s training **Dataset version**, which incoming **Scenes** are compared against.
 _Avoid_: baseline (that means the Otsu model)

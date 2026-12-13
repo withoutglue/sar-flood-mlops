@@ -1,0 +1,18 @@
+# Ablation sweep (ticket 13): full factorial over Dataset version (Patch size), encoder and
+# input channels, 18 variants, one Slurm array task each (slurm/ablation_sweep.sh). Variant i
+# is the i-th combination with channels varying fastest, then encoder, then Dataset version;
+# variant 0 is the ticket-11 config. Every other setting (epochs, optimizer, seed) comes from
+# base_config, so variants differ only in the grid factors. Chosen 2026-12-13, before any run.
+# Rename the sweep after editing the grid: selection refuses runs that don't match their variant.
+# Known limitation: min_valid_fraction drops slightly different near-empty val Patches at 128
+# than at 256, so val IoU of v1 and v2 variants is pooled over slightly different pixels. The
+# gate then compares the selected variant with the Champion on identical gated Chips.
+name: ablation-2026-12
+base_config: unet.yaml  # relative to this file
+grid:
+  # v1: 256x256 Patches (dataset.yaml). v2: 128x128 Patches (dataset_p128.yaml), the next
+  # Dataset version build_dataset_version writes; check the name it prints before a run.
+  dataset_version: [v1, v2]
+  encoder: [resnet18, mobilenet_v2, efficientnet-b0]
+  # The pyfunc always takes [VV, VH] dB; a single-channel model ignores the other one.
+  channels: [[vv, vh], [vh], [vv]]
