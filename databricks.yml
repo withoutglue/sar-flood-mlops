@@ -155,7 +155,8 @@ resources:
               - "${var.schema}"
               - "{{job.parameters.dataset_config}}"
           environment_key: sarflood_dataset
-          timeout_seconds: 3600
+          # 128x128 Patches mean ~4x the Volume file writes of v1; a rerun skips written files.
+          timeout_seconds: 10800
         - task_key: export_dataset_manifest
           depends_on:
             - task_key: build_dataset_version
