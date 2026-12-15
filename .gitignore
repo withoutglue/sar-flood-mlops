@@ -34,3 +34,7 @@ checkpoints/
 
 # Local issue tracker (agent skills)
 .scratch/
+
+# Laptop copy of the patches Volume (for Roihu) and Slurm job logs
+/patches/
+slurm-*.out
