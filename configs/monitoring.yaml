@@ -33,3 +33,7 @@ retraining:
   # unrequested warning Drift window, a newly scored Label batch, or when no request has been
   # written for this many days (the monthly schedule).
   retrain_interval_days: 30
+  # The retraining job fine-tunes the Champion. When the Champion has no weights (the Otsu
+  # Baseline, v1), it starts from this U-Net instead: v3, the ticket-11 U-Net (resnet18,
+  # VV+VH, 256x256, trained on Dataset version v1). Chosen 2026-12-15 for ticket 15.
+  pinned_warm_start_version: "3"

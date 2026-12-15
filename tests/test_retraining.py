@@ -1,15 +1,26 @@
 """Retrain requests: which monitoring rows make the threshold check write one, and why."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
+import pytest
+
+from sarflood.data.dataset_version import load_dataset_config
 from sarflood.infer import ChampionLineage
-from sarflood.label_stream import LabelBatchPerformanceRecord
+from sarflood.label_stream import LabelBatchPerformanceRecord, LabelBatchRecord
 from sarflood.monitor import DriftWindowRecord
 from sarflood.retraining import (
     RETRAIN_REQUESTS,
     MonitoringState,
+    RetrainingPlan,
     RetrainRequestRecord,
+    closed_requests,
+    load_retrain_thresholds,
+    plan_retraining,
+    retrain_dataset_config,
     retrain_request,
+    warm_start_version,
 )
 
 NOW = datetime(2026, 12, 15, 12, tzinfo=UTC)
@@ -159,3 +170,107 @@ class TestRetrainRequestsTable:
 
     def test_status_is_open_or_done(self):
         assert "status IN ('open', 'done')" in RETRAIN_REQUESTS.checks.values()
+
+
+def request(request_id: str, label_batches: list[int], status: str = "open"):
+    return replace(previous_request(label_batches), request_id=request_id, status=status)
+
+
+def released(batch_number: int, chip_ids: list[str]) -> LabelBatchRecord:
+    return LabelBatchRecord(
+        batch_number=batch_number,
+        chip_ids=chip_ids,
+        plan_dataset_version="v1-id",
+        batch_size=2,
+        seed=14,
+        n_batches=4,
+        released_at=NOW - timedelta(days=2),
+    )
+
+
+BATCHES = [released(1, ["Mekong_1", "Somalia_1"]), released(2, ["Mekong_2", "Somalia_2"])]
+
+
+class TestPlanRetraining:
+    def test_nothing_to_do_without_an_open_request(self):
+        assert plan_retraining([request("a", [1], status="done")], BATCHES) is None
+
+    def test_covers_every_open_request(self):
+        requests = [request("a", [1]), request("b", [1, 2]), request("c", [1], status="done")]
+        assert plan_retraining(requests, BATCHES).request_ids == ["a", "b"]
+
+    def test_trains_on_the_chips_of_every_requested_batch(self):
+        plan = plan_retraining([request("a", [1]), request("b", [1, 2])], BATCHES)
+        assert plan.label_batches == [1, 2]
+        assert plan.chip_ids == frozenset({"Mekong_1", "Somalia_1", "Mekong_2", "Somalia_2"})
+
+    def test_leaves_out_batches_no_open_request_names(self):
+        plan = plan_retraining([request("a", [1])], BATCHES)
+        assert plan.chip_ids == frozenset({"Mekong_1", "Somalia_1"})
+
+    def test_refuses_a_requested_batch_that_was_never_released(self):
+        with pytest.raises(ValueError, match=r"Label batch\(es\): \[3\]"):
+            plan_retraining([request("a", [1, 3])], BATCHES)
+
+
+class TestWarmStartVersion:
+    def test_a_unet_champion_starts_from_its_own_weights(self):
+        assert warm_start_version("5", "unet", pinned_version="3") == "5"
+
+    def test_a_champion_without_weights_starts_from_the_pinned_unet(self):
+        assert warm_start_version("1", "otsu_vh", pinned_version="3") == "3"
+
+
+class TestClosedRequests:
+    REQUESTS = [request("a", [1]), request("b", [1, 2]), request("c", [1, 2])]
+
+    def close(self, requests, ids):
+        return closed_requests(requests, ids, "5", "not_promoted", NOW)
+
+    def test_only_the_named_requests_are_closed(self):
+        assert [r.request_id for r in self.close(self.REQUESTS, ["a", "b"])] == ["a", "b"]
+
+    def test_records_the_model_version_and_gate_decision(self):
+        (closed,) = self.close(self.REQUESTS, ["a"])
+        assert (closed.status, closed.result_model_version, closed.gate_decision) == (
+            "done",
+            "5",
+            "not_promoted",
+        )
+        assert closed.closed_at == NOW
+
+    def test_a_rerun_with_the_same_result_closes_nothing_again(self):
+        done = self.close(self.REQUESTS, ["a"])
+        assert self.close(done + self.REQUESTS[1:], ["a"]) == []
+
+    def test_refuses_a_request_closed_with_another_result(self):
+        done = closed_requests(self.REQUESTS[:1], ["a"], "4", "promoted", NOW)
+        with pytest.raises(ValueError, match="a"):
+            self.close(done, ["a"])
+
+    def test_refuses_an_unknown_request(self):
+        with pytest.raises(ValueError, match="zzz"):
+            self.close(self.REQUESTS, ["zzz"])
+
+
+def test_repo_monitoring_config_pins_the_warm_start_unet():
+    path = Path(__file__).parents[1] / "configs" / "monitoring.yaml"
+    assert load_retrain_thresholds(path).pinned_warm_start_version == "3"
+
+
+class TestRetrainDatasetConfig:
+    BASE = load_dataset_config(Path(__file__).parents[1] / "configs" / "dataset.yaml")
+    PLAN = RetrainingPlan(request_ids=["a"], label_batches=[2], chip_ids=frozenset({"Mekong_2"}))
+
+    def test_moves_the_planned_chips_into_train(self):
+        config = retrain_dataset_config(self.BASE, self.PLAN)
+        assert config.splits.released_label_stream_chips == {"Mekong_2"}
+
+    def test_keeps_chips_the_warm_start_already_trained_on(self):
+        splits = replace(self.BASE.splits, released_label_stream_chips=frozenset({"Mekong_1"}))
+        config = retrain_dataset_config(replace(self.BASE, splits=splits), self.PLAN)
+        assert config.splits.released_label_stream_chips == {"Mekong_1", "Mekong_2"}
+
+    def test_keeps_everything_else_of_the_base(self):
+        config = retrain_dataset_config(self.BASE, self.PLAN)
+        assert replace(config, splits=self.BASE.splits) == self.BASE

@@ -1,6 +1,7 @@
 """Train a U-Net Challenger on a Dataset version and register it as `@challenger`.
 
     train_unet.py CATALOG SCHEMA MODEL_NAME DATASET_VERSION_NAME CONFIG [--patches-root DIR]
+        [--warm-start VERSION --retrain-requests ID,ID,...]
     train_unet.py CATALOG SCHEMA MODEL_NAME --sweep SWEEP_CONFIG --variant INDEX
         [--patches-root DIR]
 
@@ -14,13 +15,24 @@ registered as CATALOG.SCHEMA.MODEL_NAME. Run the Evaluation gate next.
 With --sweep, it trains variant INDEX of the ablation sweep (its Dataset version and config
 come from SWEEP_CONFIG) and logs it tagged with the sweep, without registering it. Once every
 variant has run, select_sweep_challenger.py registers the best on val as `@challenger`.
+
+With --warm-start it fine-tunes registered version VERSION of MODEL_NAME (a U-Net) instead
+of training from ImageNet weights: CONFIG has no `unet` section, the network is the warm
+start's (the retraining job, `configs/fine_tune.yaml`). --retrain-requests tags the new
+version with the retrain requests it answers, so `close_retrain_requests` can close them.
 """
 
 import argparse
 from pathlib import Path
 
-from sarflood.challenger import train_challenger, train_sweep_variant
+from sarflood.challenger import (
+    fine_tune_spec,
+    load_warm_start,
+    train_challenger,
+    train_sweep_variant,
+)
 from sarflood.data.dataset_folder import DatasetFolder
+from sarflood.retraining import RETRAIN_REQUESTS_TAG
 from sarflood.run_logging import use_databricks_experiment
 from sarflood.storage import UcSchema, Volume
 from sarflood.sweep import load_sweep_config
@@ -41,9 +53,15 @@ def main() -> None:
     else:
         folder = open_folder(patches_root, args.dataset_version_name)
         use_databricks_experiment()
-        train_challenger(
-            folder, load_train_config(args.config), uc_schema.table_full_name(args.model_name)
-        )
+        model_name = uc_schema.table_full_name(args.model_name)
+        if args.warm_start:
+            warm_start = load_warm_start(model_name, args.warm_start)
+            print(f"fine-tuning {model_name} v{warm_start.version}: {warm_start.segmenter.spec}")
+            config = load_train_config(args.config, unet=fine_tune_spec(warm_start))
+            tags = {RETRAIN_REQUESTS_TAG: args.retrain_requests}
+            train_challenger(folder, config, model_name, warm_start, version_tags=tags)
+        else:
+            train_challenger(folder, load_train_config(args.config), model_name)
 
 
 def open_folder(patches_root: Path, dataset_version_name: str) -> DatasetFolder:
@@ -65,7 +83,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--patches-root", type=Path, help="default: the patches Volume")
     parser.add_argument("--sweep", type=Path, help="sweep config; train one variant of it")
     parser.add_argument("--variant", type=int, help="variant index, with --sweep")
+    parser.add_argument("--warm-start", help="registered U-Net version to fine-tune")
+    parser.add_argument("--retrain-requests", help="comma-separated request IDs, with --warm-start")
     args = parser.parse_args()
+    if bool(args.warm_start) != bool(args.retrain_requests):
+        parser.error("give --warm-start and --retrain-requests together")
+    if args.warm_start and args.sweep:
+        parser.error("--warm-start is not for a sweep variant")
     given = [
         v is not None for v in (args.dataset_version_name, args.config, args.sweep, args.variant)
     ]

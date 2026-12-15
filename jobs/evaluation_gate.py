@@ -39,6 +39,7 @@ from sarflood.patch_scoring import chip_patches
 from sarflood.registry import (
     CHALLENGER,
     CHAMPION,
+    GATE_DECISION_TAG,
     PREVIOUS_CHAMPION,
     promote_challenger,
     version_lineage,
@@ -48,7 +49,6 @@ from sarflood.storage import UcSchema
 CHIPS_TABLE = "chips"
 EXPERIMENT_NAME = "sarflood"
 BASELINE = "baseline"
-DECISION_TAG = "gate_decision"
 
 
 def main() -> None:
@@ -73,7 +73,9 @@ def main() -> None:
         log_decision(decision)
         if decision.promote:
             promote(client, model_name, versions)
-    client.set_model_version_tag(model_name, versions[CHALLENGER], DECISION_TAG, outcome(decision))
+    client.set_model_version_tag(
+        model_name, versions[CHALLENGER], GATE_DECISION_TAG, outcome(decision)
+    )
     if not decision.promote:
         print(f"NOT PROMOTED: v{versions[CHALLENGER]} shows no evidence of improvement")
 
@@ -213,7 +215,7 @@ def log_gate_inputs(
 
 def log_decision(decision: GateDecision) -> None:
     """Each split's IoUs and CI, and the decision."""
-    mlflow.set_tag(DECISION_TAG, outcome(decision))
+    mlflow.set_tag(GATE_DECISION_TAG, outcome(decision))
     for verdict in decision.verdicts:
         mlflow.log_metrics(verdict_metrics(verdict))
     mlflow.log_dict(

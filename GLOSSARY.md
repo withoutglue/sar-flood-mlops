@@ -112,6 +112,10 @@ _Avoid_: fallback, last model
 The decision that promotes a **Challenger** to **Champion** only when it beats both the **Champion** and the **Baseline** with enough statistical evidence.
 _Avoid_: promotion check, validation
 
+**Warm start**:
+The registered U-Net whose weights retraining fine-tunes: the **Champion** when it is a U-Net, else a pinned U-Net (the **Baseline** has no weights).
+_Avoid_: base model, pretrained model (that means the ImageNet encoder)
+
 **Ablation sweep**:
 A named grid of U-Net training **Sweep variants** over **Dataset version** (one **Patch** size each), encoder and input channels. Its variant with the best val pooled IoU becomes the **Challenger**.
 _Avoid_: hyperparameter search, experiment

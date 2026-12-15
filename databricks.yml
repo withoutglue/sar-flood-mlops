@@ -452,6 +452,88 @@ resources:
               - pyyaml==6.0.4
               # The U-Net stack: loading a U-Net pyfunc unpickles torch modules.
               - -r ${workspace.file_path}/requirements/torch-cpu.txt
+    retraining:
+      name: sarflood-retraining
+      # Run by hand: bundle run retraining (long: launch with --no-wait). Takes every open
+      # retrain request, fine-tunes the Champion (or the pinned U-Net in monitoring.yaml)
+      # on a new Dataset version with the requested Label batches in train, gates it and
+      # closes the requests. With no open request it stops after prepare_retraining.
+      # A failed task resumes with `jobs repair-run`: prepare finds its Dataset version
+      # written, and close skips requests already closed. A repaired fine_tune registers a
+      # second version; close takes the newest one tagged with the requests.
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: prepare_retraining
+          spark_python_task:
+            python_file: ./jobs/prepare_retraining.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "water_mask"
+              - "${workspace.file_path}/configs/monitoring.yaml"
+          environment_key: sarflood_unet
+          timeout_seconds: 3600
+        - task_key: has_open_requests
+          depends_on:
+            - task_key: prepare_retraining
+          condition_task:
+            op: EQUAL_TO
+            left: "{{tasks.prepare_retraining.values.retrain}}"
+            right: "true"
+        - task_key: fine_tune
+          depends_on:
+            - task_key: has_open_requests
+              outcome: "true"
+          spark_python_task:
+            python_file: ./jobs/train_unet.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "water_mask"
+              - "{{tasks.prepare_retraining.values.dataset_version_name}}"
+              - "${workspace.file_path}/configs/fine_tune.yaml"
+              - "--warm-start"
+              - "{{tasks.prepare_retraining.values.warm_start_version}}"
+              - "--retrain-requests"
+              - "{{tasks.prepare_retraining.values.request_ids}}"
+          environment_key: sarflood_unet
+          # CPU only: 8 epochs on <= 400 train Patches, ~3.5 min/epoch with val (ticket 11).
+          timeout_seconds: 7200
+        - task_key: evaluation_gate
+          depends_on:
+            - task_key: fine_tune
+          spark_python_task:
+            python_file: ./jobs/evaluation_gate.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "water_mask"
+              - "${workspace.file_path}/configs/gate.yaml"
+          environment_key: sarflood_unet
+          timeout_seconds: 3600
+        - task_key: close_retrain_requests
+          depends_on:
+            - task_key: evaluation_gate
+          spark_python_task:
+            python_file: ./jobs/close_retrain_requests.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "water_mask"
+              - "{{tasks.prepare_retraining.values.request_ids}}"
+          environment_key: sarflood_unet
+          timeout_seconds: 600
+      environments:
+        - environment_key: sarflood_unet
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+              # Same as train_unet; prepare_retraining also reads Chip GeoTIFFs (rasterio).
+              - rasterio==1.4.4
+              - mlflow-skinny==3.18.0
+              - pyyaml==6.0.4
+              - -r ${workspace.file_path}/requirements/torch-cpu.txt
     rollback:
       name: sarflood-rollback
       # Run by hand only, never while batch_inference runs (both would append the same rows).

@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from sarflood.data.splits import (
@@ -96,4 +98,27 @@ class TestConfigChecks:
             excluded_chips=frozenset(),
         )
         with pytest.raises(SplitConfigError, match="Bolivia"):
+            assign_splits(CHIPS, config)
+
+
+class TestReleasedLabelStreamChips:
+    """Retraining moves released Label batch Chips into train; the rest stay held out."""
+
+    RELEASED = replace(CONFIG, released_label_stream_chips=frozenset({"Mekong_1"}))
+
+    def test_released_chips_go_to_train(self):
+        assert assign_splits(CHIPS, self.RELEASED)["Mekong_1"] == PatchSplit.TRAIN
+
+    def test_unreleased_label_stream_chips_stay_held_out(self):
+        assert assign_splits(CHIPS, self.RELEASED)["Somalia_1"] == PatchSplit.LABEL_STREAM
+
+    @pytest.mark.parametrize("chip_id", ["Mekong_2", "Bolivia_1", "USA_1", "Spain_1"])
+    def test_refuses_a_chip_that_is_not_a_label_stream_chip(self, chip_id):
+        config = replace(CONFIG, released_label_stream_chips=frozenset({chip_id}))
+        with pytest.raises(SplitConfigError, match=chip_id):
+            assign_splits(CHIPS, config)
+
+    def test_refuses_an_unknown_chip(self):
+        config = replace(CONFIG, released_label_stream_chips=frozenset({"Mekong_9"}))
+        with pytest.raises(SplitConfigError, match="Mekong_9"):
             assign_splits(CHIPS, config)

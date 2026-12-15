@@ -5,6 +5,7 @@ from pathlib import Path
 from sarflood.data.dataset_version import (
     DatasetConfig,
     ManifestEntry,
+    dataset_config_from_json,
     dataset_version_id,
     load_chip_path_config,
     load_dataset_config,
@@ -75,3 +76,19 @@ class TestLoadDatasetConfig:
 class TestLoadChipPathConfig:
     def test_reads_the_chip_path_back_from_the_stored_config_json(self):
         assert load_chip_path_config(CONFIG.canonical_json()) == CONFIG.chip_path
+
+
+class TestReleasedLabelStreamChips:
+    RELEASED = replace(
+        CONFIG, splits=replace(CONFIG.splits, released_label_stream_chips=frozenset({"Mekong_1"}))
+    )
+
+    def test_a_config_without_released_chips_keeps_its_canonical_json(self):
+        assert "released_label_stream_chips" not in CONFIG.canonical_json()
+
+    def test_released_chips_change_the_id(self):
+        assert dataset_version_id(MANIFEST, self.RELEASED) != dataset_version_id(MANIFEST, CONFIG)
+
+    def test_config_reads_back_from_the_stored_config_json(self):
+        for config in (CONFIG, self.RELEASED):
+            assert dataset_config_from_json(config.canonical_json()) == config

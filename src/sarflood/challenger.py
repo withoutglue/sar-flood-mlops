@@ -9,11 +9,15 @@ the Bolivia and Test scores are reported, as for the Baseline, and judged by the
 A sweep variant (Ablation sweep) is logged the same way, tagged with its sweep and variant index,
 and not registered: `select_sweep_challenger` later registers the variant with the best val
 pooled IoU and sets it as `@challenger`.
+
+Retraining fine-tunes from a warm start, a registered U-Net version (`load_warm_start`): the
+run logs it as `init_model_version`, and the new version is tagged with the retrain requests
+it answers.
 """
 
 import math
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import mlflow
 import numpy as np
@@ -27,7 +31,7 @@ from sarflood.drift_reference import ARTIFACT_NAME as DRIFT_REFERENCE_ARTIFACT
 from sarflood.drift_reference import BackscatterHistogram
 from sarflood.evaluate import PatchPrediction, score_chips
 from sarflood.models.pyfunc import WaterMaskModel, pyfunc_spec
-from sarflood.models.unet import UNetSegmenter
+from sarflood.models.unet import UNetSegmenter, UNetSpec
 from sarflood.preprocess.chips import CHANNELS, LABEL_NO_DATA, LABEL_WATER
 from sarflood.registry import CHALLENGER
 from sarflood.run_logging import log_dataset, log_scores
@@ -44,10 +48,42 @@ MODEL_URI_TAG = "model_uri"  # the run's logged pyfunc, registered if the varian
 SELECTION_METRIC = "val_iou"
 
 
-def train_challenger(folder: DatasetFolder, config: TrainConfig, model_name: str) -> str:
-    """Train, log and register one U-Net; set it as `@challenger`. Returns its version."""
-    logged = train_and_log(folder, config, tags={})
-    return register_challenger(logged.model_uri, model_name)
+@dataclass(frozen=True)
+class WarmStart:
+    version: str  # the registered version the weights come from
+    segmenter: UNetSegmenter
+
+
+def load_warm_start(model_name: str, version: str) -> WarmStart:
+    """The U-Net of one registered version. Refuses a model without weights (the Baseline)."""
+    model = mlflow.pyfunc.load_model(f"models:/{model_name}/{version}").unwrap_python_model()
+    segmenter = getattr(model, "segmenter", None)
+    if not isinstance(segmenter, UNetSegmenter):
+        raise ValueError(f"{model_name} v{version} is not a U-Net: nothing to fine-tune")
+    return WarmStart(version, segmenter)
+
+
+def fine_tune_spec(warm_start: WarmStart) -> UNetSpec:
+    """The warm start's network, built without downloading pretrained weights."""
+    return replace(warm_start.segmenter.spec, encoder_weights=None)
+
+
+def train_challenger(
+    folder: DatasetFolder,
+    config: TrainConfig,
+    model_name: str,
+    warm_start: WarmStart | None = None,
+    version_tags: dict[str, str] | None = None,
+) -> str:
+    """Train, log and register one U-Net; set it as `@challenger`. Returns its version.
+
+    From a warm start, `config.unet` must have the warm start's encoder and channels.
+    """
+    logged = train_and_log(folder, config, tags={}, warm_start=warm_start)
+    version = register_challenger(logged.model_uri, model_name)
+    for key, value in (version_tags or {}).items():
+        MlflowClient().set_model_version_tag(model_name, version, key, value)
+    return version
 
 
 def train_sweep_variant(folder: DatasetFolder, variant: SweepVariant, sweep_name: str) -> str:
@@ -56,15 +92,27 @@ def train_sweep_variant(folder: DatasetFolder, variant: SweepVariant, sweep_name
     return train_and_log(folder, variant.config, tags).run_id
 
 
-def train_and_log(folder: DatasetFolder, config: TrainConfig, tags: dict[str, str]) -> ModelInfo:
+def train_and_log(
+    folder: DatasetFolder,
+    config: TrainConfig,
+    tags: dict[str, str],
+    warm_start: WarmStart | None = None,
+) -> ModelInfo:
     """One MLflow run: train, score and log the U-Net (unregistered)."""
     channels = "+".join(config.unet.channels)
     with mlflow.start_run(run_name=f"unet-{config.unet.encoder}-{channels}-{folder.manifest.name}"):
         mlflow.set_tags(tags)
         log_dataset(folder.manifest)
-        mlflow.log_params({**config.params(), "patch_size": folder.patch_size})
-        trained = train_unet(folder, config, log_epoch)
-        mlflow.log_params({"best_epoch": trained.best_epoch})
+        init_version, init = (
+            (warm_start.version, warm_start.segmenter) if warm_start else ("none", None)
+        )
+        mlflow.log_params(
+            {**config.params(), "patch_size": folder.patch_size, "init_model_version": init_version}
+        )
+        trained = train_unet(folder, config, log_epoch, init)
+        mlflow.log_params(
+            {"best_epoch": trained.best_epoch, "n_train_patches": trained.n_train_patches}
+        )
         log_scores(score_chips(predict_patches(trained.segmenter, folder)))
         drift_reference = BackscatterHistogram.of_patches(_loaded(folder, PatchSplit.TRAIN))
         mlflow.log_dict(drift_reference.to_dict(), DRIFT_REFERENCE_ARTIFACT)

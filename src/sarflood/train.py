@@ -1,4 +1,8 @@
-"""Train the U-Net Challenger on a Dataset version; select the epoch on val only."""
+"""Train the U-Net Challenger on a Dataset version; select the epoch on val only.
+
+Retraining fine-tunes instead: it starts from a trained U-Net's weights and, with
+`max_train_patches`, trains on a capped sample that keeps every released Label batch Patch.
+"""
 
 import copy
 import math
@@ -11,7 +15,7 @@ import torch
 import torch.nn.functional as F
 import yaml
 
-from sarflood.data.dataset_folder import DatasetFolder
+from sarflood.data.dataset_folder import DatasetFolder, ManifestPatch
 from sarflood.data.splits import PatchSplit
 from sarflood.evaluate import ConfusionCounts
 from sarflood.models.unet import UNetSegmenter, UNetSpec
@@ -29,6 +33,7 @@ class TrainConfig:
     seed: int
     unet: UNetSpec
     sample_images: int  # how many val Patches the run draws as prediction images
+    max_train_patches: int | None = None  # None = every train Patch
 
     def params(self) -> dict:
         return {
@@ -44,15 +49,21 @@ class TrainConfig:
             "seed": self.seed,
             "augmentation": "per-batch rot90 + horizontal flip",
             "optimizer": "AdamW, cosine decay per step",
+            "max_train_patches": str(self.max_train_patches),
         }
 
 
-def load_train_config(path: Path) -> TrainConfig:
+def load_train_config(path: Path, unet: UNetSpec | None = None) -> TrainConfig:
+    """From YAML. A fine-tuning config has no `unet` section: pass the warm start's spec."""
     raw = yaml.safe_load(path.read_text())
-    unet = dict(raw["unet"])
-    if "channels" in unet:
-        unet["channels"] = tuple(unet["channels"])
-    return TrainConfig(**{**raw, "unet": UNetSpec(**unet)})
+    if ("unet" in raw) == (unet is not None):
+        raise ValueError(f"{path}: give the U-Net spec in the config or as an argument, once")
+    if unet is None:
+        spec = dict(raw.pop("unet"))
+        if "channels" in spec:
+            spec["channels"] = tuple(spec["channels"])
+        unet = UNetSpec(**spec)
+    return TrainConfig(**raw, unet=unet)
 
 
 @dataclass(frozen=True)
@@ -65,10 +76,14 @@ class PatchTensors:
 
     @classmethod
     def load(cls, folder: DatasetFolder, *splits: str) -> "PatchTensors":
-        pairs = [folder.load(patch) for patch in folder.patches(*splits)]
-        if not pairs:
+        patches = folder.patches(*splits)
+        if not patches:
             raise ValueError(f"Dataset version {folder.manifest.name} has no {splits} Patches")
-        images, labels = zip(*pairs, strict=True)
+        return cls.of(folder, patches)
+
+    @classmethod
+    def of(cls, folder: DatasetFolder, patches: list[ManifestPatch]) -> "PatchTensors":
+        images, labels = zip(*(folder.load(patch) for patch in patches), strict=True)
         return cls(torch.from_numpy(np.stack(images)), torch.from_numpy(np.stack(labels)))
 
     def __len__(self) -> int:
@@ -78,30 +93,73 @@ class PatchTensors:
 @dataclass(frozen=True)
 class TrainedUNet:
     segmenter: UNetSegmenter
-    best_epoch: int
+    best_epoch: int  # 0 = the warm start, unchanged
+    n_train_patches: int
 
 
 EpochCallback = Callable[[int, dict[str, float]], None]
 
 
-def train_unet(folder: DatasetFolder, config: TrainConfig, on_epoch: EpochCallback) -> TrainedUNet:
+def train_unet(
+    folder: DatasetFolder,
+    config: TrainConfig,
+    on_epoch: EpochCallback,
+    warm_start: UNetSegmenter | None = None,
+) -> TrainedUNet:
     """Train for `config.epochs`; keep the epoch with the highest pooled IoU on val.
 
     Only the train and val splits are read: the Bolivia set and Test split never influence
     the model. `on_epoch(epoch, metrics)` gets the train loss and val IoU of every epoch.
+    From a warm start, training begins with its weights (left unchanged), and its val IoU is
+    epoch 0: when no epoch beats it, the warm start is kept.
     """
     torch.manual_seed(config.seed)
-    train = PatchTensors.load(folder, PatchSplit.TRAIN)
+    train = PatchTensors.of(folder, _train_patches(folder, config))
     val = PatchTensors.load(folder, PatchSplit.VAL)
     trainer = _Trainer(config, steps_per_epoch=math.ceil(len(train) / config.batch_size))
     best = _BestEpoch()
+    if warm_start is not None:
+        _require_same_network(warm_start.spec, config.unet)
+        trainer.segmenter.module.load_state_dict(warm_start.module.state_dict())
+        val_iou = pooled_iou(trainer.segmenter, val)
+        on_epoch(0, {"val_iou": val_iou})
+        best.update(0, val_iou, trainer.segmenter.module)
     for epoch in range(1, config.epochs + 1):
         loss = trainer.train_epoch(train)
         val_iou = pooled_iou(trainer.segmenter, val)
         on_epoch(epoch, {"train_loss": loss, "val_iou": val_iou})
         best.update(epoch, val_iou, trainer.segmenter.module)
     trainer.segmenter.module.load_state_dict(best.state_dict)
-    return TrainedUNet(trainer.segmenter, best.epoch)
+    return TrainedUNet(trainer.segmenter, best.epoch, len(train))
+
+
+def capped_train_patches(
+    patches: list[ManifestPatch], released_chips: frozenset[str], cap: int, seed: int
+) -> list[ManifestPatch]:
+    """Every Patch of a released Label stream Chip, plus a seeded sample of the other train
+    Patches up to `cap` in all; the same for the same Patches in any order."""
+    ordered = sorted(patches, key=lambda patch: patch.patch_id)
+    released = [patch for patch in ordered if patch.chip_id in released_chips]
+    if len(released) > cap:
+        raise ValueError(f"{len(released)} released Label stream Patches exceed the cap of {cap}")
+    others = [patch for patch in ordered if patch.chip_id not in released_chips]
+    room = min(cap - len(released), len(others))
+    picked = np.random.default_rng(seed).choice(len(others), size=room, replace=False)
+    sample = released + [others[index] for index in picked]
+    return sorted(sample, key=lambda patch: patch.patch_id)
+
+
+def _train_patches(folder: DatasetFolder, config: TrainConfig) -> list[ManifestPatch]:
+    patches = folder.patches(PatchSplit.TRAIN)
+    if config.max_train_patches is None:
+        return patches
+    released = folder.released_label_stream_chips
+    return capped_train_patches(patches, released, config.max_train_patches, config.seed)
+
+
+def _require_same_network(warm_start: UNetSpec, config: UNetSpec) -> None:
+    if (warm_start.encoder, warm_start.channels) != (config.encoder, config.channels):
+        raise ValueError(f"warm start {warm_start} differs from the config's U-Net {config}")
 
 
 def pooled_iou(segmenter: UNetSegmenter, patches: PatchTensors) -> float:

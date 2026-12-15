@@ -43,12 +43,27 @@ class DatasetConfig:
             raise ValueError(f"min_valid_fraction must be in [0, 1], got {self.min_valid_fraction}")
 
     def canonical_json(self) -> str:
-        """The config as JSON with sorted keys and sets, so equal configs give equal text."""
-        return json.dumps(asdict(self), sort_keys=True, default=sorted)
+        """The config as JSON with sorted keys and sets, so equal configs give equal text.
+
+        No released Label stream Chips leaves the key out, so the IDs of Dataset versions
+        written before retraining existed stay the same.
+        """
+        raw = asdict(self)
+        if not self.splits.released_label_stream_chips:
+            del raw["splits"]["released_label_stream_chips"]
+        return json.dumps(raw, sort_keys=True, default=sorted)
 
 
 def load_dataset_config(path: Path) -> DatasetConfig:
-    raw = yaml.safe_load(path.read_text())
+    return _dataset_config(yaml.safe_load(path.read_text()))
+
+
+def dataset_config_from_json(config_json: str) -> DatasetConfig:
+    """The config back from a `dataset_versions.config_json` value."""
+    return _dataset_config(json.loads(config_json))
+
+
+def _dataset_config(raw: dict) -> DatasetConfig:
     chip_path, splits = raw["chip_path"], raw["splits"]
     return DatasetConfig(
         chip_path=_chip_path_config(chip_path),
@@ -56,6 +71,7 @@ def load_dataset_config(path: Path) -> DatasetConfig:
             val_events=frozenset(splits["val_events"]),
             label_stream_events=frozenset(splits["label_stream_events"]),
             excluded_chips=frozenset(splits["excluded_chips"]),
+            released_label_stream_chips=frozenset(splits.get("released_label_stream_chips", [])),
         ),
         patch_size=raw["patch_size"],
         min_valid_fraction=_optional_float(raw["min_valid_fraction"]),

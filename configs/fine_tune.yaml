@@ -1,0 +1,15 @@
+# Fine-tuning for the retraining job (ticket 15). Starts from the warm start's weights (the
+# Champion, or `retraining.pinned_warm_start_version` in monitoring.yaml), so the U-Net spec
+# (encoder, channels) is the warm start's, not set here. Chosen 2026-12-15 before the first
+# run. The ablation sweep's best epochs came early (epoch 6 of 30), so 8 epochs; a 10x lower
+# learning rate than training from ImageNet. Epoch 0 is the warm start on val: if no epoch
+# beats it, the warm start's weights are kept.
+epochs: 8
+batch_size: 16
+learning_rate: 0.0001  # AdamW, cosine decay to 0 over all steps
+weight_decay: 0.0001
+seed: 0
+sample_images: 6
+# Serverless CPU: ~0.5 s per train Patch per epoch (ticket 11). Every released Label batch
+# Patch is kept; base train Patches fill the rest, sampled with the seed.
+max_train_patches: 400

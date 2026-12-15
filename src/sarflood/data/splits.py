@@ -2,7 +2,8 @@
 
 Train and val are split by Event, so no Event has Patches in both. The Test split and the
 Bolivia set are taken as Sen1Floods11 defines them. The official train and valid Chips of the
-Label stream Events are held out of both train and val.
+Label stream Events are held out of both train and val, until retraining moves released
+Label batch Chips into train. They never go to the Bolivia set or Test split.
 """
 
 from collections.abc import Iterable
@@ -36,6 +37,8 @@ class SplitConfig:
     val_events: frozenset[str]
     label_stream_events: frozenset[str]
     excluded_chips: frozenset[str]
+    # Label stream Chips of released Label batches, moved into train by retraining
+    released_label_stream_chips: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         both = self.val_events & self.label_stream_events
@@ -65,6 +68,8 @@ def _split_of(chip: ChipRef, config: SplitConfig) -> PatchSplit:
     if official is Split.BOLIVIA:
         return PatchSplit.BOLIVIA
     if chip.event in config.label_stream_events:
+        if chip.chip_id in config.released_label_stream_chips:
+            return PatchSplit.TRAIN
         return PatchSplit.LABEL_STREAM
     if chip.event in config.val_events:
         return PatchSplit.VAL
@@ -81,3 +86,14 @@ def _require_config_fits(chips: list[ChipRef], config: SplitConfig) -> None:
     bolivia = {chip.event for chip in chips if chip.official_split == Split.BOLIVIA}
     if config.named_events & bolivia:
         raise SplitConfigError(f"the Bolivia set cannot be val or label stream: {sorted(bolivia)}")
+    label_stream = {
+        chip.chip_id
+        for chip in chips
+        if chip.event in config.label_stream_events
+        and Split(chip.official_split) not in (Split.TEST, Split.BOLIVIA)
+    }
+    not_label_stream = config.released_label_stream_chips - label_stream
+    if not_label_stream:
+        raise SplitConfigError(
+            f"released Chips not in the Label stream: {sorted(not_label_stream)}"
+        )

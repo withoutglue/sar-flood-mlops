@@ -16,6 +16,7 @@ CHALLENGER = "challenger"
 PREVIOUS_CHAMPION = "previous_champion"
 ROLLED_BACK_TO_TAG = "rolled_back_to"  # on a version taken off @champion: the version restored
 ROLLED_BACK_AT_TAG = "rolled_back_at"
+GATE_DECISION_TAG = "gate_decision"  # on a gated version: promoted or not_promoted
 
 
 def champion_lineage(model_name: str) -> ChampionLineage:
@@ -42,6 +43,16 @@ def run_metric(model_name: str, version: str, metric: str) -> float:
     if metric not in metrics:
         raise RuntimeError(f"{model_name} v{version}: run has no {metric} metric")
     return float(metrics[metric])
+
+
+def run_param(model_name: str, version: str, param: str) -> str:
+    """A param of the run that logged one registered version, e.g. `model_type`."""
+    client = MlflowClient()
+    run_id = client.get_model_version(model_name, version).run_id
+    params = client.get_run(run_id).data.params
+    if param not in params:
+        raise RuntimeError(f"{model_name} v{version}: run has no {param} param")
+    return params[param]
 
 
 def drift_inputs(model_name: str, version: str) -> tuple[BackscatterHistogram, ChipPathConfig]:
@@ -124,9 +135,19 @@ def _finish_stopped_rollback(client: MlflowClient, model_name: str, restored: st
 
 def rolled_back_versions(client: MlflowClient, model_name: str) -> set[str]:
     """Every version a rollback has taken off @champion."""
+    return {
+        v for v, tags in _version_tags(client, model_name).items() if ROLLED_BACK_TO_TAG in tags
+    }
+
+
+def versions_tagged(client: MlflowClient, model_name: str, key: str, value: str) -> set[str]:
+    """Every version with tag `key` = `value`."""
+    return {v for v, tags in _version_tags(client, model_name).items() if tags.get(key) == value}
+
+
+def _version_tags(client: MlflowClient, model_name: str) -> dict[str, dict[str, str]]:
+    """Tags per version. UC search results carry no tags, so each version is read."""
     versions = client.search_model_versions(f"name='{model_name}'")
     return {
-        str(v.version)
-        for v in versions
-        if ROLLED_BACK_TO_TAG in client.get_model_version(model_name, str(v.version)).tags
+        str(v.version): client.get_model_version(model_name, str(v.version)).tags for v in versions
     }

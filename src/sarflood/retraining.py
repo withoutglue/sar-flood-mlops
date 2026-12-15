@@ -7,18 +7,23 @@ written for the retrain interval (the monthly schedule). One request carries eve
 that holds, and every Label batch released and scored so far: the retraining job fine-tunes
 on all of them. The retraining job closes a request by updating its status, so this one table
 is not append-only.
+
+The retraining job (`plan_retraining`) takes every open request at once: it fine-tunes on the
+Chips of every Label batch they name, starting from the Champion's weights, or from a pinned
+U-Net when the Champion has none (the Otsu Baseline), and closes them all with one result.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 
 import yaml
 
+from sarflood.data.dataset_version import DatasetConfig
 from sarflood.data.patch_tables import TableSpec
 from sarflood.infer import ChampionLineage
-from sarflood.label_stream import LabelBatchPerformanceRecord
+from sarflood.label_stream import LabelBatchPerformanceRecord, LabelBatchRecord
 from sarflood.monitor import DriftWindowRecord
 
 
@@ -69,6 +74,7 @@ RETRAIN_REQUESTS = TableSpec(
 class RetrainThresholds:
     iou_drop_threshold: float  # on a Label batch, below the Champion's val IoU
     retrain_interval: timedelta  # with no request for this long, the schedule is due
+    pinned_warm_start_version: str  # the U-Net to fine-tune when the Champion has no weights
 
 
 def load_retrain_thresholds(path: Path) -> RetrainThresholds:
@@ -77,6 +83,7 @@ def load_retrain_thresholds(path: Path) -> RetrainThresholds:
     return RetrainThresholds(
         iou_drop_threshold=float(raw["performance"]["iou_drop_threshold"]),
         retrain_interval=timedelta(days=int(raw["retraining"]["retrain_interval_days"])),
+        pinned_warm_start_version=str(raw["retraining"]["pinned_warm_start_version"]),
     )
 
 
@@ -145,3 +152,85 @@ def _schedule_due(
     if not requests:
         return True
     return now - max(request.requested_at for request in requests) >= retrain_interval
+
+
+UNET_MODEL_TYPE = "unet"  # the `model_type` param of a U-Net run (`TrainConfig.params`)
+RETRAIN_REQUESTS_TAG = "retrain_requests"  # on a retrained version: its request IDs, comma-joined
+
+
+@dataclass(frozen=True)
+class RetrainingPlan:
+    request_ids: list[str]  # every open request, closed together with one result
+    label_batches: list[int]  # named by any of them
+    chip_ids: frozenset[str]  # of those Label batches: moved into train
+
+
+def plan_retraining(
+    requests: list[RetrainRequestRecord], released: list[LabelBatchRecord]
+) -> RetrainingPlan | None:
+    """What one retraining run covers, or None with no open request. Refuses a request
+    naming a Label batch with no `label_batches` row."""
+    open_requests = [r for r in requests if r.status == RequestStatus.OPEN]
+    if not open_requests:
+        return None
+    batches = sorted({batch for request in open_requests for batch in request.label_batches})
+    chips_of = {batch.batch_number: batch.chip_ids for batch in released}
+    unreleased = [batch for batch in batches if batch not in chips_of]
+    if unreleased:
+        raise ValueError(f"retrain requests name unreleased Label batch(es): {unreleased}")
+    return RetrainingPlan(
+        request_ids=[request.request_id for request in open_requests],
+        label_batches=batches,
+        chip_ids=frozenset(chip for batch in batches for chip in chips_of[batch]),
+    )
+
+
+def retrain_dataset_config(base: DatasetConfig, plan: RetrainingPlan) -> DatasetConfig:
+    """The warm start's Dataset version config with the planned Label batch Chips moved into
+    train, besides any it already trained on. Chip path, Patch size and splits stay as they
+    are, so the gate sees the same Bolivia set and Test split."""
+    released = base.splits.released_label_stream_chips | plan.chip_ids
+    return replace(base, splits=replace(base.splits, released_label_stream_chips=released))
+
+
+def warm_start_version(champion_version: str, champion_model_type: str, pinned_version: str) -> str:
+    """The registered version whose weights fine-tuning starts from: the Champion's own when it
+    is a U-Net, else the pinned U-Net."""
+    return champion_version if champion_model_type == UNET_MODEL_TYPE else pinned_version
+
+
+def closed_requests(
+    requests: list[RetrainRequestRecord],
+    request_ids: list[str],
+    model_version: str,
+    gate_decision: str,
+    now: datetime,
+) -> list[RetrainRequestRecord]:
+    """The named requests that are still open, closed with the retrained version and its gate
+    decision. A request already closed with the same result is skipped, so a rerun closes
+    nothing; one closed with another result, or an unknown ID, is refused."""
+    by_id = {request.request_id: request for request in requests}
+    unknown = sorted(set(request_ids) - set(by_id))
+    if unknown:
+        raise ValueError(f"no retrain request(s) {unknown}")
+    closed = []
+    for request in (by_id[request_id] for request_id in request_ids):
+        if request.status == RequestStatus.OPEN:
+            closed.append(
+                replace(
+                    request,
+                    status=RequestStatus.DONE.value,
+                    result_model_version=model_version,
+                    gate_decision=gate_decision,
+                    closed_at=now,
+                )
+            )
+        elif (request.result_model_version, request.gate_decision) != (
+            model_version,
+            gate_decision,
+        ):
+            raise ValueError(
+                f"retrain request {request.request_id} is closed with v"
+                f"{request.result_model_version} ({request.gate_decision})"
+            )
+    return closed

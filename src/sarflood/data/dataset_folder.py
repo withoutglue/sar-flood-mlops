@@ -106,6 +106,12 @@ class DatasetFolder:
         return load_chip_path_config(self.manifest.config_json)
 
     @property
+    def released_label_stream_chips(self) -> frozenset[str]:
+        """The Label stream Chips retraining moved into train; none before retraining."""
+        splits = json.loads(self.manifest.config_json).get("splits", {})
+        return frozenset(splits.get("released_label_stream_chips", []))
+
+    @property
     def patch_size(self) -> int:
         """Side length of the Patches, from the first one: a Dataset version has one size."""
         image, _ = self.load(self.manifest.patches[0])
