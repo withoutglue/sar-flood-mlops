@@ -60,3 +60,29 @@ class TestStatements:
         statements = PATCHES.statements(PATCHES_TABLE)
         assert statements[0] == PATCHES.create_sql(PATCHES_TABLE)
         assert statements[1:] == PATCHES.constraint_statements(PATCHES_TABLE)
+
+
+def _every_table_spec():
+    from sarflood.flood_extent import SCENE_FLOOD_EXTENT
+    from sarflood.infer import SCENE_PREDICTIONS
+    from sarflood.label_stream import LABEL_BATCH_PERFORMANCE, LABEL_BATCHES
+    from sarflood.mmu_calibration import FLOOD_CALIBRATIONS
+    from sarflood.monitor import DRIFT_WINDOWS, SCENE_DRIFT
+    from sarflood.retraining import RETRAIN_REQUESTS
+
+    return [
+        *APPEND_ONLY_TABLES,
+        SCENE_PREDICTIONS,
+        SCENE_DRIFT,
+        DRIFT_WINDOWS,
+        SCENE_FLOOD_EXTENT,
+        FLOOD_CALIBRATIONS,
+        LABEL_BATCHES,
+        LABEL_BATCH_PERFORMANCE,
+        RETRAIN_REQUESTS,
+    ]
+
+
+@pytest.mark.parametrize("spec", _every_table_spec(), ids=lambda spec: spec.name)
+def test_comment_has_no_quote_that_would_end_the_sql_string(spec):
+    assert "'" not in spec.comment

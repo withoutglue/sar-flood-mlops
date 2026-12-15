@@ -137,7 +137,7 @@ class LabelBatchPerformanceRecord:
 LABEL_BATCH_PERFORMANCE = AppendOnlyTable(
     name="label_batch_performance",
     row_type=LabelBatchPerformanceRecord,
-    comment="One row per released Label batch: the Champion's pooled IoU and drop vs val",
+    comment="One row per released Label batch: pooled IoU of the Champion and its drop vs val",
     checks={"scored_chips_in_batch": "n_chips_scored BETWEEN 1 AND n_chips"},
 )
 
