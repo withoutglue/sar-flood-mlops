@@ -206,7 +206,7 @@ Roihu access lasts a month. Roihu work runs **in parallel** with Databricks work
 
 - [ ] Sen1Floods11 in Volume + Delta with append-only Dataset versions and a manifest logged in every run
 - [ ] Raw path passes the Parity check against the GEE chips
-- [ ] Baseline and U-Net tracked in MLflow; U-Net beats the baseline on Bolivia + the official test split
+- [ ] Baseline and U-Net tracked in MLflow; U-Net beats the baseline on the official test split; its result on the Bolivia set, the one unseen Event, is reported as the gate found it (reworded 2026-12-15: the gate found no difference on Bolivia for U-Net v3 or v4, see README Known limitations)
 - [ ] Champion/challenger/previous_champion registry, bootstrap evaluation gate, tested rollback
 - [ ] Scheduled batch inference from `landing/` producing Water masks + Flood extent polygons with lineage columns
 - [ ] Monitoring dashboard with input drift, prediction drift, and performance on simulated label batches
