@@ -1,0 +1,11 @@
+# Label batches: the Label stream Chips (Events in `label_stream_events` of the Dataset
+# version below) released one batch at a time. The plan is fixed by these three values: the
+# Chips are sorted, shuffled with the seed and cut into batches of `batch_size`, so batch N
+# always holds the same Chips. `release_label_batch` refuses a plan that differs from the
+# batches already released, so do not change these values once batch 1 is out.
+#
+# Plan from v1, not from the Champion's Dataset version: after retraining (ticket 15) released
+# Chips move into train, and the plan must not move with them.
+dataset_version_name: v1
+batch_size: 11  # ~44 Label stream Chips (Mekong, Somalia) -> 4 batches, each mixing Events
+seed: 14

@@ -8,6 +8,7 @@ Append-only means an existing version can never be changed, only superseded.
 
 from dataclasses import dataclass, fields
 from datetime import datetime
+from typing import ClassVar
 
 from sarflood.data.splits import PatchSplit
 from sarflood.spark_schema import column_definitions
@@ -51,11 +52,14 @@ class DatasetVersionRecord:
 
 
 @dataclass(frozen=True)
-class AppendOnlyTable:
+class TableSpec:
+    """A Delta table whose columns come from a row dataclass. Rows may be updated."""
+
     name: str
     row_type: type
     comment: str
     checks: dict[str, str]  # constraint name -> SQL boolean expression
+    properties: ClassVar[str] = ""
 
     def statements(self, full_name: str) -> list[str]:
         return [self.create_sql(full_name), *self.constraint_statements(full_name)]
@@ -64,8 +68,7 @@ class AppendOnlyTable:
         columns = ",\n    ".join(column_definitions(self.row_type))
         return (
             f"CREATE TABLE IF NOT EXISTS {full_name} (\n    {columns}\n)\n"
-            f"COMMENT '{self.comment}'\n"
-            "TBLPROPERTIES ('delta.appendOnly' = 'true')"
+            f"COMMENT '{self.comment}'{self.properties}"
         )
 
     def constraint_statements(self, full_name: str) -> list[str]:
@@ -77,6 +80,12 @@ class AppendOnlyTable:
                 f"ALTER TABLE {full_name} ADD CONSTRAINT {name} CHECK ({expression})",
             )
         ]
+
+
+class AppendOnlyTable(TableSpec):
+    """A Delta table that refuses updates and deletes."""
+
+    properties: ClassVar[str] = "\nTBLPROPERTIES ('delta.appendOnly' = 'true')"
 
 
 def _unit_interval_checks(row_type: type) -> dict[str, str]:

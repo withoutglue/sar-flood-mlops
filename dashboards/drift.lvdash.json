@@ -67,6 +67,39 @@
         "UNION ALL\n",
         "SELECT platform, model_version, scene_id, 'VH' AS channel, psi_vh AS psi FROM scenes WHERE platform <> 'synthetic shift'\n"
       ]
+    },
+    {
+      "name": "batch_iou",
+      "displayName": "Champion IoU per Label batch",
+      "queryLines": [
+        "SELECT batch_number, 'Label batch IoU' AS series, iou FROM label_batch_performance\n",
+        "UNION ALL\n",
+        "SELECT batch_number, 'Champion val IoU' AS series, champion_val_iou AS iou FROM label_batch_performance\n",
+        "UNION ALL\n",
+        "SELECT batch_number, 'warn below' AS series, champion_val_iou - iou_drop_threshold AS iou FROM label_batch_performance\n"
+      ]
+    },
+    {
+      "name": "batch_performance",
+      "displayName": "Performance per Label batch",
+      "queryLines": [
+        "SELECT p.batch_number, size(b.chip_ids) AS n_chips, p.n_chips_scored, b.released_at,\n",
+        "  p.model_version, p.iou, p.champion_val_iou, p.iou_drop, p.iou_drop_threshold,\n",
+        "  p.performance_drop_warn, p.precision, p.recall, p.dataset_version\n",
+        "FROM label_batch_performance p JOIN label_batches b USING (batch_number)\n",
+        "ORDER BY p.batch_number\n"
+      ]
+    },
+    {
+      "name": "retrain_requests",
+      "displayName": "Retrain requests",
+      "queryLines": [
+        "SELECT requested_at, array_join(reasons, ', ') AS reasons,\n",
+        "  array_join(transform(label_batches, b -> CAST(b AS STRING)), ', ') AS label_batches,\n",
+        "  array_join(transform(new_label_batches, b -> CAST(b AS STRING)), ', ') AS new_label_batches,\n",
+        "  champion_version, status, result_model_version, gate_decision, request_id\n",
+        "FROM retrain_requests ORDER BY requested_at DESC\n"
+      ]
     }
   ],
   "pages": [
@@ -464,6 +497,340 @@
           "position": {
             "x": 0,
             "y": 20,
+            "width": 6,
+            "height": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "label_batches",
+      "displayName": "Performance on Label batches",
+      "layout": [
+        {
+          "widget": {
+            "name": "performance_title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Performance on Label batches\n",
+                "Each released Label batch is scored once, by the Champion of that moment: pooled IoU of the Water mask (ADR 0001) on the batch's Chips, ",
+                "against the pooled val IoU of the Champion's run. A drop larger than the threshold in `configs/monitoring.yaml` warns. ",
+                "The threshold check writes a retrain request on a drop, a warning Drift window, a new Label batch, or when the retrain interval has passed."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "batch_iou",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "batch_iou",
+                  "fields": [
+                    {
+                      "name": "batch_number",
+                      "expression": "`batch_number`"
+                    },
+                    {
+                      "name": "iou",
+                      "expression": "`iou`"
+                    },
+                    {
+                      "name": "series",
+                      "expression": "`series`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "batch_number",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Label batch"
+                },
+                "y": {
+                  "fieldName": "iou",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "IoU"
+                },
+                "color": {
+                  "fieldName": "series",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Series"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Champion IoU per Label batch, val IoU and warn line"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "batch_table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "batch_performance",
+                  "fields": [
+                    {
+                      "name": "batch_number",
+                      "expression": "`batch_number`"
+                    },
+                    {
+                      "name": "n_chips",
+                      "expression": "`n_chips`"
+                    },
+                    {
+                      "name": "n_chips_scored",
+                      "expression": "`n_chips_scored`"
+                    },
+                    {
+                      "name": "released_at",
+                      "expression": "`released_at`"
+                    },
+                    {
+                      "name": "model_version",
+                      "expression": "`model_version`"
+                    },
+                    {
+                      "name": "iou",
+                      "expression": "`iou`"
+                    },
+                    {
+                      "name": "champion_val_iou",
+                      "expression": "`champion_val_iou`"
+                    },
+                    {
+                      "name": "iou_drop",
+                      "expression": "`iou_drop`"
+                    },
+                    {
+                      "name": "iou_drop_threshold",
+                      "expression": "`iou_drop_threshold`"
+                    },
+                    {
+                      "name": "performance_drop_warn",
+                      "expression": "`performance_drop_warn`"
+                    },
+                    {
+                      "name": "precision",
+                      "expression": "`precision`"
+                    },
+                    {
+                      "name": "recall",
+                      "expression": "`recall`"
+                    },
+                    {
+                      "name": "dataset_version",
+                      "expression": "`dataset_version`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "batch_number",
+                    "displayName": "Label batch"
+                  },
+                  {
+                    "fieldName": "n_chips",
+                    "displayName": "Chips"
+                  },
+                  {
+                    "fieldName": "n_chips_scored",
+                    "displayName": "Chips scored"
+                  },
+                  {
+                    "fieldName": "released_at",
+                    "displayName": "Released at"
+                  },
+                  {
+                    "fieldName": "model_version",
+                    "displayName": "Model version"
+                  },
+                  {
+                    "fieldName": "iou",
+                    "displayName": "IoU"
+                  },
+                  {
+                    "fieldName": "champion_val_iou",
+                    "displayName": "Champion val IoU"
+                  },
+                  {
+                    "fieldName": "iou_drop",
+                    "displayName": "IoU drop"
+                  },
+                  {
+                    "fieldName": "iou_drop_threshold",
+                    "displayName": "Drop threshold"
+                  },
+                  {
+                    "fieldName": "performance_drop_warn",
+                    "displayName": "Performance warn"
+                  },
+                  {
+                    "fieldName": "precision",
+                    "displayName": "Precision"
+                  },
+                  {
+                    "fieldName": "recall",
+                    "displayName": "Recall"
+                  },
+                  {
+                    "fieldName": "dataset_version",
+                    "displayName": "Dataset version"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Performance per Label batch"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "request_table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "retrain_requests",
+                  "fields": [
+                    {
+                      "name": "requested_at",
+                      "expression": "`requested_at`"
+                    },
+                    {
+                      "name": "reasons",
+                      "expression": "`reasons`"
+                    },
+                    {
+                      "name": "label_batches",
+                      "expression": "`label_batches`"
+                    },
+                    {
+                      "name": "new_label_batches",
+                      "expression": "`new_label_batches`"
+                    },
+                    {
+                      "name": "champion_version",
+                      "expression": "`champion_version`"
+                    },
+                    {
+                      "name": "status",
+                      "expression": "`status`"
+                    },
+                    {
+                      "name": "result_model_version",
+                      "expression": "`result_model_version`"
+                    },
+                    {
+                      "name": "gate_decision",
+                      "expression": "`gate_decision`"
+                    },
+                    {
+                      "name": "request_id",
+                      "expression": "`request_id`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "requested_at",
+                    "displayName": "Requested at"
+                  },
+                  {
+                    "fieldName": "reasons",
+                    "displayName": "Reasons"
+                  },
+                  {
+                    "fieldName": "label_batches",
+                    "displayName": "Label batches"
+                  },
+                  {
+                    "fieldName": "new_label_batches",
+                    "displayName": "New Label batches"
+                  },
+                  {
+                    "fieldName": "champion_version",
+                    "displayName": "Champion version"
+                  },
+                  {
+                    "fieldName": "status",
+                    "displayName": "Status"
+                  },
+                  {
+                    "fieldName": "result_model_version",
+                    "displayName": "Result version"
+                  },
+                  {
+                    "fieldName": "gate_decision",
+                    "displayName": "Gate decision"
+                  },
+                  {
+                    "fieldName": "request_id",
+                    "displayName": "Request"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Retrain requests"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 14,
             "width": 6,
             "height": 6
           }

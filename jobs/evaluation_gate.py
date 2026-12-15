@@ -21,17 +21,11 @@ from pathlib import Path
 
 import mlflow
 import numpy as np
-import rasterio
 from mlflow import MlflowClient
 from pyspark.sql import Row, SparkSession
 
 from sarflood.data.patch_tables import PATCHES
-from sarflood.evaluate import (
-    ChipScore,
-    PatchPrediction,
-    ignore_pixels_without_backscatter,
-    score_chips,
-)
+from sarflood.evaluate import ChipScore, PatchPrediction, score_chips
 from sarflood.gate import (
     GateConfig,
     GateDecision,
@@ -41,7 +35,7 @@ from sarflood.gate import (
     load_gate_config,
     require_same_gated_chips,
 )
-from sarflood.preprocess.chips import Window
+from sarflood.patch_scoring import chip_patches
 from sarflood.registry import (
     CHALLENGER,
     CHAMPION,
@@ -182,27 +176,6 @@ def score_versions(
             )
             by_version[version].extend(score_chips(predictions))
     return {role: by_version[version] for role, version in versions.items()}
-
-
-def chip_patches(rows: list[Row]) -> tuple[np.ndarray, list[np.ndarray], Row]:
-    """One Chip's Patches: (patches, 2, size, size) float32 dB, their labels and the Chip row."""
-    chip = rows[0]
-    db, label = read_chip(chip)
-    windows = [Window(row.row_off, row.col_off, row.patch_size) for row in rows]
-    backscatter = np.stack([db[(slice(None), *window.slices)] for window in windows])
-    return backscatter, [label[window.slices] for window in windows], chip
-
-
-def read_chip(chip: Row) -> tuple[np.ndarray, np.ndarray]:
-    """(2, rows, cols) float32 sigma0 dB and the (rows, cols) int16 hand label, with
-    pixels without backscatter ignored as in the Patches."""
-    with rasterio.open(chip.s1_path) as dataset:
-        db = dataset.read().astype(np.float32)
-    with rasterio.open(chip.label_path) as dataset:
-        label = dataset.read(1).astype(np.int16)
-    if label.shape != db.shape[1:]:
-        raise ValueError(f"{chip.chip_id}: label {label.shape} != Chip {db.shape[1:]}")
-    return db, ignore_pixels_without_backscatter(label, db)
 
 
 def print_decision(decision: GateDecision) -> None:

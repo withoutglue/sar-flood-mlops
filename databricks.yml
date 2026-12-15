@@ -356,6 +356,19 @@ resources:
               - "${workspace.file_path}/configs/monitoring.yaml"
           environment_key: sarflood_mlflow
           timeout_seconds: 1800
+        - task_key: check_retrain
+          depends_on:
+            - task_key: monitor_drift
+          # A new warning Drift window, or the retrain interval passed: one retrain request.
+          spark_python_task:
+            python_file: ./jobs/check_retrain.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "water_mask"
+              - "${workspace.file_path}/configs/monitoring.yaml"
+          environment_key: sarflood_mlflow
+          timeout_seconds: 600
         - task_key: flood_extent
           depends_on:
             - task_key: batch_inference
@@ -377,6 +390,63 @@ resources:
             dependencies:
               - ./dist/*.whl
               # Keep in step with train_baseline: the Champion was logged with these.
+              - rasterio==1.4.4
+              - mlflow-skinny==3.18.0
+              - pyyaml==6.0.4
+              # The U-Net stack: loading a U-Net pyfunc unpickles torch modules.
+              - -r ${workspace.file_path}/requirements/torch-cpu.txt
+    label_batch:
+      name: sarflood-label-batch
+      # Run by hand: bundle run label_batch --params batch_number=N. Releasing a batch twice
+      # refuses. A failed score or check resumes with `jobs repair-run`; both skip what is done.
+      # Not while batch_inference runs: both check_retrain tasks read then append
+      # retrain_requests, so two at once could write the same request twice.
+      max_concurrent_runs: 1
+      parameters:
+        - name: batch_number
+          default: ""
+      tasks:
+        - task_key: release_label_batch
+          spark_python_task:
+            python_file: ./jobs/release_label_batch.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "${workspace.file_path}/configs/label_stream.yaml"
+              - "{{job.parameters.batch_number}}"
+          environment_key: sarflood_mlflow
+          timeout_seconds: 600
+        - task_key: score_label_batches
+          depends_on:
+            - task_key: release_label_batch
+          spark_python_task:
+            python_file: ./jobs/score_label_batches.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "water_mask"
+              - "${workspace.file_path}/configs/monitoring.yaml"
+          environment_key: sarflood_mlflow
+          timeout_seconds: 1800
+        - task_key: check_retrain
+          depends_on:
+            - task_key: score_label_batches
+          spark_python_task:
+            python_file: ./jobs/check_retrain.py
+            parameters:
+              - "${var.catalog}"
+              - "${var.schema}"
+              - "water_mask"
+              - "${workspace.file_path}/configs/monitoring.yaml"
+          environment_key: sarflood_mlflow
+          timeout_seconds: 600
+      environments:
+        - environment_key: sarflood_mlflow
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ./dist/*.whl
+              # Keep in step with batch_inference: scores the Champion.
               - rasterio==1.4.4
               - mlflow-skinny==3.18.0
               - pyyaml==6.0.4
@@ -495,7 +565,7 @@ resources:
 
   dashboards:
     drift:
-      display_name: sarflood drift per Scene
+      display_name: sarflood monitoring
       file_path: ./dashboards/drift.lvdash.json
       warehouse_id: ${var.warehouse_id}
       # Unqualified table names in the dashboard's queries resolve to this target's schema.

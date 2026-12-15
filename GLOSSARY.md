@@ -86,6 +86,10 @@ _Avoid_: hold-out events, new data
 One release of **Chips** from the **Label stream**. Drives performance monitoring and retraining.
 _Avoid_: batch (unqualified)
 
+**Retrain request**:
+A `retrain_requests` row asking for retraining, written by the threshold check. It names its reasons (performance drop on a **Label batch**, drift breach of a **Drift window**, new **Label batch**, monthly) and every **Label batch** released and scored so far.
+_Avoid_: retrain trigger, retraining job (that one carries the request out)
+
 ## Models
 
 **Baseline**:

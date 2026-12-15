@@ -34,6 +34,16 @@ def version_lineage(model_name: str, version: str) -> ChampionLineage:
     return ChampionLineage(model_name, version, tags["dataset_version"])
 
 
+def run_metric(model_name: str, version: str, metric: str) -> float:
+    """A metric of the run that logged one registered version, e.g. `val_iou`."""
+    client = MlflowClient()
+    run_id = client.get_model_version(model_name, version).run_id
+    metrics = client.get_run(run_id).data.metrics
+    if metric not in metrics:
+        raise RuntimeError(f"{model_name} v{version}: run has no {metric} metric")
+    return float(metrics[metric])
+
+
 def drift_inputs(model_name: str, version: str) -> tuple[BackscatterHistogram, ChipPathConfig]:
     """The Drift reference and the Chip path of one registered model version."""
     run_id = MlflowClient().get_model_version(model_name, version).run_id
