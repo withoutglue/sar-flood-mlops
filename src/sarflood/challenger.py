@@ -36,7 +36,7 @@ from sarflood.preprocess.chips import CHANNELS, LABEL_NO_DATA, LABEL_WATER
 from sarflood.registry import CHALLENGER
 from sarflood.run_logging import log_dataset, log_scores
 from sarflood.sweep import SweepConfig, SweepVariant
-from sarflood.train import TrainConfig, train_unet
+from sarflood.train import TrainConfig, require_warm_start_if_frozen, train_unet
 
 SCORED_SPLITS = (PatchSplit.VAL, PatchSplit.BOLIVIA, PatchSplit.TEST)
 SIGNATURE_SAMPLE = np.full((1, len(CHANNELS), 64, 64), -15.0, dtype=np.float32)  # dB
@@ -99,6 +99,7 @@ def train_and_log(
     warm_start: WarmStart | None = None,
 ) -> ModelInfo:
     """One MLflow run: train, score and log the U-Net (unregistered)."""
+    require_warm_start_if_frozen(config, warm_start is not None)  # before the run starts
     channels = "+".join(config.unet.channels)
     with mlflow.start_run(run_name=f"unet-{config.unet.encoder}-{channels}-{folder.manifest.name}"):
         mlflow.set_tags(tags)

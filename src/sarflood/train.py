@@ -2,6 +2,7 @@
 
 Retraining fine-tunes instead: it starts from a trained U-Net's weights and, with
 `max_train_patches`, trains on a capped sample that keeps every released Label batch Patch.
+With `freeze_batchnorm` it keeps the warm start's BatchNorm running statistics.
 """
 
 import copy
@@ -34,6 +35,7 @@ class TrainConfig:
     unet: UNetSpec
     sample_images: int  # how many val Patches the run draws as prediction images
     max_train_patches: int | None = None  # None = every train Patch
+    freeze_batchnorm: bool = False  # keep the warm start's BatchNorm running statistics
 
     def params(self) -> dict:
         return {
@@ -50,6 +52,7 @@ class TrainConfig:
             "augmentation": "per-batch rot90 + horizontal flip",
             "optimizer": "AdamW, cosine decay per step",
             "max_train_patches": str(self.max_train_patches),
+            "freeze_batchnorm": str(self.freeze_batchnorm),
         }
 
 
@@ -111,12 +114,14 @@ def train_unet(
     Only the train and val splits are read: the Bolivia set and Test split never influence
     the model. `on_epoch(epoch, metrics)` gets the train loss and val IoU of every epoch.
     From a warm start, training begins with its weights (left unchanged), and its val IoU is
-    epoch 0: when no epoch beats it, the warm start is kept.
+    epoch 0: when no epoch beats it, the warm start is kept. `config.freeze_batchnorm` is
+    refused without a warm start: there are no learned statistics to keep.
     """
+    require_warm_start_if_frozen(config, warm_start is not None)
     torch.manual_seed(config.seed)
     train = PatchTensors.of(folder, _train_patches(folder, config))
     val = PatchTensors.load(folder, PatchSplit.VAL)
-    trainer = _Trainer(config, steps_per_epoch=math.ceil(len(train) / config.batch_size))
+    trainer = Trainer(config, steps_per_epoch=math.ceil(len(train) / config.batch_size))
     best = _BestEpoch()
     if warm_start is not None:
         _require_same_network(warm_start.spec, config.unet)
@@ -131,6 +136,13 @@ def train_unet(
         best.update(epoch, val_iou, trainer.segmenter.module)
     trainer.segmenter.module.load_state_dict(best.state_dict)
     return TrainedUNet(trainer.segmenter, best.epoch, len(train))
+
+
+def require_warm_start_if_frozen(config: TrainConfig, has_warm_start: bool) -> None:
+    """BatchNorm layers stay in eval mode while training (their affine weights still train),
+    so a freeze keeps learned statistics: refused from ImageNet weights."""
+    if config.freeze_batchnorm and not has_warm_start:
+        raise ValueError("freeze_batchnorm needs a warm start")
 
 
 def capped_train_patches(
@@ -177,12 +189,13 @@ def augment(images: torch.Tensor, labels: torch.Tensor) -> tuple[torch.Tensor, t
     return images, labels
 
 
-class _Trainer:
+class Trainer:
     """A U-Net built from the config with its AdamW optimizer and per-step cosine schedule."""
 
     def __init__(self, config: TrainConfig, steps_per_epoch: int) -> None:
         self.segmenter = UNetSegmenter(config.unet.build_module(), config.unet)
         self._batch_size = config.batch_size
+        self._freeze_batchnorm = config.freeze_batchnorm
         self._optimizer = torch.optim.AdamW(
             self.segmenter.module.parameters(),
             lr=config.learning_rate,
@@ -194,11 +207,19 @@ class _Trainer:
 
     def train_epoch(self, train: PatchTensors) -> float:
         """One pass over the shuffled train Patches; the mean batch loss."""
-        self.segmenter.module.train()
+        self._enter_train_mode()
         losses = [
             self._step(batch, train) for batch in torch.randperm(len(train)).split(self._batch_size)
         ]
         return float(np.mean(losses))
+
+    def _enter_train_mode(self) -> None:
+        module = self.segmenter.module
+        module.train()
+        if self._freeze_batchnorm:
+            for layer in module.modules():
+                if isinstance(layer, torch.nn.modules.batchnorm._BatchNorm):
+                    layer.eval()
 
     def _step(self, batch: torch.Tensor, train: PatchTensors) -> float:
         images, labels = augment(train.images[batch], train.labels[batch])

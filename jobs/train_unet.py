@@ -1,7 +1,7 @@
 """Train a U-Net Challenger on a Dataset version and register it as `@challenger`.
 
     train_unet.py CATALOG SCHEMA MODEL_NAME DATASET_VERSION_NAME CONFIG [--patches-root DIR]
-        [--warm-start VERSION --retrain-requests ID,ID,...]
+        [--warm-start VERSION [--retrain-requests ID,ID,...]]
     train_unet.py CATALOG SCHEMA MODEL_NAME --sweep SWEEP_CONFIG --variant INDEX
         [--patches-root DIR]
 
@@ -20,6 +20,7 @@ With --warm-start it fine-tunes registered version VERSION of MODEL_NAME (a U-Ne
 of training from ImageNet weights: CONFIG has no `unet` section, the network is the warm
 start's (the retraining job, `configs/fine_tune.yaml`). --retrain-requests tags the new
 version with the retrain requests it answers, so `close_retrain_requests` can close them.
+Without it (a one-off fine-tuning run) the version tags no request.
 """
 
 import argparse
@@ -32,7 +33,7 @@ from sarflood.challenger import (
     train_sweep_variant,
 )
 from sarflood.data.dataset_folder import DatasetFolder
-from sarflood.retraining import RETRAIN_REQUESTS_TAG
+from sarflood.retraining import retrain_request_tags
 from sarflood.run_logging import use_databricks_experiment
 from sarflood.storage import UcSchema, Volume
 from sarflood.sweep import load_sweep_config
@@ -58,7 +59,7 @@ def main() -> None:
             warm_start = load_warm_start(model_name, args.warm_start)
             print(f"fine-tuning {model_name} v{warm_start.version}: {warm_start.segmenter.spec}")
             config = load_train_config(args.config, unet=fine_tune_spec(warm_start))
-            tags = {RETRAIN_REQUESTS_TAG: args.retrain_requests}
+            tags = retrain_request_tags(args.retrain_requests)
             train_challenger(folder, config, model_name, warm_start, version_tags=tags)
         else:
             train_challenger(folder, load_train_config(args.config), model_name)
@@ -86,8 +87,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--warm-start", help="registered U-Net version to fine-tune")
     parser.add_argument("--retrain-requests", help="comma-separated request IDs, with --warm-start")
     args = parser.parse_args()
-    if bool(args.warm_start) != bool(args.retrain_requests):
-        parser.error("give --warm-start and --retrain-requests together")
+    if args.retrain_requests and not args.warm_start:
+        parser.error("--retrain-requests needs --warm-start")
     if args.warm_start and args.sweep:
         parser.error("--warm-start is not for a sweep variant")
     given = [

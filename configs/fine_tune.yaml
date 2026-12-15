@@ -13,3 +13,7 @@ sample_images: 6
 # Serverless CPU: ~0.5 s per train Patch per epoch (ticket 11). Every released Label batch
 # Patch is kept; base train Patches fill the rest, sampled with the seed.
 max_train_patches: 400
+# Ticket 18: BatchNorm layers stay in eval mode, so the warm start's running statistics are
+# kept (its affine weights still train). Ticket 15's run re-estimated them from the 400-Patch
+# sample and val IoU fell below epoch 0 at every epoch.
+freeze_batchnorm: true

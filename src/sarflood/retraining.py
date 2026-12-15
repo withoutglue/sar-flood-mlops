@@ -158,6 +158,12 @@ UNET_MODEL_TYPE = "unet"  # the `model_type` param of a U-Net run (`TrainConfig.
 RETRAIN_REQUESTS_TAG = "retrain_requests"  # on a retrained version: its request IDs, comma-joined
 
 
+def retrain_request_tags(request_ids: str | None) -> dict[str, str]:
+    """The model version tags of a fine-tuned version: none when it answers no request (a
+    one-off fine-tuning run), so `close_retrain_requests` leaves every request alone."""
+    return {RETRAIN_REQUESTS_TAG: request_ids} if request_ids else {}
+
+
 @dataclass(frozen=True)
 class RetrainingPlan:
     request_ids: list[str]  # every open request, closed together with one result
