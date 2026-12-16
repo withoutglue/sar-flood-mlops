@@ -7,6 +7,10 @@ Usage (inside the Roihu container, from a Slurm job):
 
 Writes <dest>/parity/<product>.SAFE and <dest>/inference/<product>.SAFE. Safe to rerun:
 complete files are skipped. `--dry-run` prints the product IDs of each group and exits.
+
+Any other Product, by ID, e.g. on a laptop (`uv sync --group raw`). It lands in
+<dest>/<product>_<suffix>.SAFE, Planetary Computer's folder name, which the script prints:
+    python scripts/download_grd.py --dest ~/sarflood/grd --product <product ID> [--product ...]
 """
 
 import argparse
@@ -34,20 +38,17 @@ CHECK_GROUP = "IW/VV"
 
 def main() -> int:
     args = parse_args()
-    groups = {
-        "parity": parity_product_ids(load_yaml(args.parity)),
-        "inference": inference_product_ids(load_yaml(args.inference)),
-    }
+    groups = product_groups(args)
     if args.dry_run:
         for group, product_ids in groups.items():
-            print(f"{group}: {len(product_ids)} products")
+            print(f"{group or '--product'}: {len(product_ids)} products")
             print("\n".join(f"  {product_id}" for product_id in product_ids))
         return 0
     archive = GrdArchive(store=SignedBlobStore(), fetch_item=fetch_planetary_computer_item)
     reports = [
         report
         for group, product_ids in groups.items()
-        for report in download_all(archive, product_ids, args.dest / group)
+        for report in download_all(archive, product_ids, args.dest / group)  # "" = dest itself
     ]
     checks = [
         opens_with_xarray_sentinel(report) for report in reports
@@ -61,7 +62,22 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--parity", type=Path, default=PARITY_CONFIG)
     parser.add_argument("--inference", type=Path, default=INFERENCE_CONFIG)
+    parser.add_argument(
+        "--product",
+        action="append",
+        help="a Product ID to download instead of the configs' Products; repeatable",
+    )
     return parser.parse_args()
+
+
+def product_groups(args: argparse.Namespace) -> dict[str, list[str]]:
+    """Subfolder of --dest -> Product IDs to download into it."""
+    if args.product:
+        return {"": args.product}
+    return {
+        "parity": parity_product_ids(load_yaml(args.parity)),
+        "inference": inference_product_ids(load_yaml(args.inference)),
+    }
 
 
 def load_yaml(path: Path) -> dict:
@@ -77,7 +93,7 @@ def download_all(archive: GrdArchive, product_ids: list[str], dest: Path) -> lis
 
 
 def opens_with_xarray_sentinel(report: ProductReport) -> bool:
-    import xarray_sentinel  # local import: only the Roihu container has it
+    import xarray_sentinel  # local import: only the Roihu container and the raw group have it
 
     try:
         measurement = xarray_sentinel.open_sentinel1_dataset(

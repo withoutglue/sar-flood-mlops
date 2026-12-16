@@ -39,6 +39,18 @@ train = [
     "torchvision",
 ]
 
+# The Raw path (Product -> Scene) on a laptop: `uv sync --group raw`. Not a default group, so CI
+# and the wheel stay without it. Roihu installs the same libraries from roihu/environment.yml.
+raw = [
+    "dask>=2024.1",
+    "planetary-computer>=1.0.0",
+    "rioxarray>=0.17",
+    "sarsen>=0.9.6",
+    # conda-forge's 0.9.5 imports pkg_resources; see roihu/environment.yml.
+    "xarray-sentinel>=0.9.7",
+    "xarray>=2024.1",
+]
+
 [tool.uv]
 default-groups = ["dev", "ml", "train"]
 

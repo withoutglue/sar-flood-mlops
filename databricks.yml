@@ -330,7 +330,7 @@ resources:
               - mlflow-skinny==3.18.0
     batch_inference:
       name: sarflood-batch-inference
-      # Development mode pauses this schedule; prod runs it. Run by hand with `bundle run`.
+      # Unpaused in dev (see targets.dev.presets); run by hand with `bundle run`.
       schedule:
         quartz_cron_expression: "0 0 6 * * ?"
         timezone_id: UTC
@@ -710,6 +710,10 @@ targets:
   dev:
     mode: development
     default: true
+    # Development mode pauses schedules; dev is the target with data and a Champion, so the
+    # daily batch_inference runs here: a new Scene in landing/ goes through with no manual step.
+    presets:
+      trigger_pause_status: UNPAUSED
   prod:
     mode: production
     variables:
