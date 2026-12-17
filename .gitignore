@@ -38,3 +38,11 @@ checkpoints/
 # Laptop copy of the patches Volume (for Roihu) and Slurm job logs
 /patches/
 slurm-*.out
+
+# Working notes and agent setup: kept locally, not published
+/docs/day*-findings.md
+/docs/day*-tasks.md
+/docs/sar-mlops-plan.md
+/docs/agents/
+/CLAUDE.md
+/.claude/

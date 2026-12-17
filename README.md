@@ -2,7 +2,7 @@
 
 An MLOps pipeline that maps surface water in Sentinel-1 SAR images and derives flood extent from it. It runs on Databricks Free Edition. The model is small on purpose: the project is about the pipeline. That covers versioned data, tracked experiments, a registry with a statistical promotion gate, scheduled batch inference, drift and performance monitoring, and retraining.
 
-Terms in **bold** have a fixed meaning, defined in [GLOSSARY.md](GLOSSARY.md). The full plan and its reasoning are in [docs/sar-mlops-plan.md](docs/sar-mlops-plan.md).
+Terms in **bold** have a fixed meaning, defined in [GLOSSARY.md](GLOSSARY.md). For a plain-language walk through every stage, see [docs/pipeline-explained.md](docs/pipeline-explained.md).
 
 ## Architecture
 
