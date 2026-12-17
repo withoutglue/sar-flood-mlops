@@ -1,4 +1,8 @@
-"""Day-1 check: laptop -> Databricks MLflow tracking -> UC registry -> alias -> load by alias."""
+"""Day-1 check: laptop -> Databricks MLflow tracking -> UC registry -> alias -> load by alias.
+
+Kept as the Day 1 record (docs/day1-findings.md). Its model and experiment were deleted on
+2026-12-17; running it again recreates both.
+"""
 
 import mlflow
 import numpy as np
