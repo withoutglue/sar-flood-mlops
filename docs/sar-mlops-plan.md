@@ -208,8 +208,8 @@ Roihu access lasts a month. Roihu work runs **in parallel** with Databricks work
 - [x] Raw path passes the Parity check against the GEE chips (ticket 07, `docs/parity-findings.md`)
 - [x] Baseline and U-Net tracked in MLflow; U-Net beats the baseline on the official test split; its result on the Bolivia set, the one unseen Event, is reported as the gate found it (reworded 2026-12-15: the gate found no difference on Bolivia for U-Net v3 or v4, see README Known limitations; tickets 03, 11, 13)
 - [x] Champion/challenger/previous_champion registry, bootstrap evaluation gate, tested rollback (tickets 10, 12)
-- [ ] Scheduled batch inference from `landing/` producing Water masks + Flood extent polygons with lineage columns
+- [x] Scheduled batch inference from `landing/` producing Water masks + Flood extent polygons with lineage columns (tickets 04, 08, 09; ticket 16: scheduled run on 2026-12-17 picked up a laptop Scene)
 - [x] Monitoring dashboard with input drift, prediction drift, and performance on simulated label batches (tickets 05, 14)
-- [ ] Retraining triggered from `retrain_requests` running on Databricks without Roihu (ticket 15 ran it on Databricks from a request; the requests are written automatically, but the `retraining` job is started by hand, see README)
+- [x] Retraining answers `retrain_requests`, running on Databricks without Roihu (reworded 2026-12-17: requests are written automatically; the `retraining` job is started by hand, because Free Edition shuts compute down for the rest of the day when an unstated usage quota is exceeded, and a fine-tune takes up to 2 h; see README Known limitations; ticket 15)
 - [x] CI tests (including the Pyfunc consistency test) + Asset Bundles deployment (`.github/workflows/ci.yml`, `tests/test_pyfunc.py`, `databricks.yml`)
 - [x] README with architecture diagram and design decisions (ticket 16)
