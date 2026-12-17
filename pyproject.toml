@@ -7,6 +7,8 @@ name = "sarflood"
 version = "0.1.0"
 description = "SAR flood segmentation MLOps pipeline (Sentinel-1, Databricks)"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 # Runtime deps the wheel forces onto every Databricks job. Keep empty unless a dependency is
 # needed by all jobs: serverless environments preinstall numpy/pandas/pyarrow and must not be
